@@ -119,8 +119,14 @@ window.PurahMap = (function () {
       this._revealCtx = this._revealCanvas.getContext("2d");
       this._maskCanvas = document.createElement("canvas");
       this._maskCtx = this._maskCanvas.getContext("2d");
+      this._miniRevealCanvas = document.createElement("canvas");
+      this._miniRevealCtx = this._miniRevealCanvas.getContext("2d");
+      this._miniMaskCanvas = document.createElement("canvas");
+      this._miniMaskCtx = this._miniMaskCanvas.getContext("2d");
       this.dirty = true;
 
+      this._viewRotationRad = 0;
+      this._projectRotated = false;
       this._dragging = false;
       this._moved = false;
       this._lastPt = { x: 0, y: 0 };
@@ -189,7 +195,9 @@ window.PurahMap = (function () {
             this.cb.onViewChange();
           }
         }
-        this._dragging = false;
+        this._viewRotationRad = 0;
+      this._projectRotated = false;
+      this._dragging = false;
       });
 
       this.canvas.addEventListener(
@@ -386,16 +394,42 @@ window.PurahMap = (function () {
     }
 
     worldToScreen(wx, wz) {
+      const sx = this.w / 2 + (wx - this.camX) * this.zoom;
+      const sy = this.h / 2 + (wz - this.camZ) * this.zoom;
+      if (!this._projectRotated || !this._viewRotationRad) return { x: sx, y: sy };
+      const dx = sx - this.w / 2;
+      const dy = sy - this.h / 2;
+      const c = Math.cos(this._viewRotationRad);
+      const s = Math.sin(this._viewRotationRad);
       return {
-        x: this.w / 2 + (wx - this.camX) * this.zoom,
-        y: this.h / 2 + (wz - this.camZ) * this.zoom,
+        x: this.w / 2 + dx * c - dy * s,
+        y: this.h / 2 + dx * s + dy * c,
       };
     }
 
+    _applyViewTransform(targetCtx) {
+      targetCtx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      if (this._viewRotationRad) {
+        targetCtx.translate(this.w / 2, this.h / 2);
+        targetCtx.rotate(this._viewRotationRad);
+        targetCtx.translate(-this.w / 2, -this.h / 2);
+      }
+    }
+
     screenToWorld(sx, sy) {
+      let dx = sx - this.w / 2;
+      let dy = sy - this.h / 2;
+      if (this._viewRotationRad) {
+        const c = Math.cos(-this._viewRotationRad);
+        const s = Math.sin(-this._viewRotationRad);
+        const rx = dx * c - dy * s;
+        const ry = dx * s + dy * c;
+        dx = rx;
+        dy = ry;
+      }
       return {
-        x: this.camX + (sx - this.w / 2) / this.zoom,
-        z: this.camZ + (sy - this.h / 2) / this.zoom,
+        x: this.camX + dx / this.zoom,
+        z: this.camZ + dy / this.zoom,
       };
     }
 
@@ -461,12 +495,94 @@ window.PurahMap = (function () {
     }
 
     selectAtCenter() {
-      this._handleClick(this.w / 2, this.h / 2, true);
+      this._handleClick(this.w / 2, this.h / 2, true, 36);
     }
 
     openMarkerAtCenter() {
       if (this.cb.onContextMarker) {
         this.cb.onContextMarker(this.camX, this.camZ, this.layer);
+      }
+    }
+
+    renderMiniMap(canvas, optsOrZoom = 0.34) {
+      if (!canvas) return;
+      const dpr = window.devicePixelRatio || 1;
+      const cw = canvas.clientWidth || 220;
+      const ch = canvas.clientHeight || 220;
+      const pw = Math.round(cw * dpr);
+      const ph = Math.round(ch * dpr);
+      if (canvas.width !== pw || canvas.height !== ph) {
+        canvas.width = pw;
+        canvas.height = ph;
+      }
+      if (this._miniRevealCanvas.width !== pw || this._miniRevealCanvas.height !== ph) {
+        this._miniRevealCanvas.width = pw;
+        this._miniRevealCanvas.height = ph;
+      }
+      if (this._miniMaskCanvas.width !== pw || this._miniMaskCanvas.height !== ph) {
+        this._miniMaskCanvas.width = pw;
+        this._miniMaskCanvas.height = ph;
+      }
+      const miniCtx = canvas.getContext("2d");
+      if (!miniCtx) return;
+
+      const isObj = typeof optsOrZoom === "object" && optsOrZoom !== null;
+      const zoomScale = isObj ? optsOrZoom.zoom : optsOrZoom;
+      const rotateHeadingUp = isObj ? Boolean(optsOrZoom.rotate) : false;
+
+      const player = (this.live && this.live.player) || (this.snapshot && this.snapshot.player);
+      const layer = (player && player.layer) || this.layer || "surface";
+      const pos = this.linkSmooth || (player && player.pos
+        ? { x: player.pos[0], z: player.pos[2], heading: player.heading || 0 }
+        : { x: this.camX, z: this.camZ, heading: 0 });
+      const z = Math.max(0.12, Math.min(1.2, Number(zoomScale) || 0.34));
+      const rotRad = rotateHeadingUp ? -(((pos.heading || 0) * Math.PI) / 180) : 0;
+
+      // Save main map state, run full render() pipeline onto mini-map canvas, restore cleanly
+      const saved = {
+        ctx: this.ctx,
+        w: this.w,
+        h: this.h,
+        dpr: this.dpr,
+        camX: this.camX,
+        camZ: this.camZ,
+        zoom: this.zoom,
+        layer: this.layer,
+        hitItems: this.hitItems,
+        hovered: this.hovered,
+        selected: this.selected,
+        showCrosshair: this.showCrosshair,
+        _longPressRing: this._longPressRing,
+        _revealCanvas: this._revealCanvas,
+        _revealCtx: this._revealCtx,
+        _maskCanvas: this._maskCanvas,
+        _maskCtx: this._maskCtx,
+        _viewRotationRad: this._viewRotationRad,
+        _projectRotated: this._projectRotated,
+      };
+      try {
+        this.ctx = miniCtx;
+        this.w = cw;
+        this.h = ch;
+        this.dpr = dpr;
+        this.camX = pos.x;
+        this.camZ = pos.z;
+        this.zoom = z;
+        this.layer = layer;
+        this.hitItems = [];
+        this.hovered = null;
+        this.selected = null;
+        this.showCrosshair = false;
+        this._longPressRing = null;
+        this._revealCanvas = this._miniRevealCanvas;
+        this._revealCtx = this._miniRevealCtx;
+        this._maskCanvas = this._miniMaskCanvas;
+        this._maskCtx = this._miniMaskCtx;
+        this._viewRotationRad = rotRad;
+        this._projectRotated = false;
+        this.render();
+      } finally {
+        Object.assign(this, saved);
       }
     }
 
@@ -686,9 +802,9 @@ window.PurahMap = (function () {
       }
     }
 
-    _handleClick(sx, sy, isTouch = false) {
+    _handleClick(sx, sy, isTouch = false, overrideRadius = 0) {
       let best = null;
-      let bestD = isTouch ? 28 : 20;
+      let bestD = overrideRadius > 0 ? overrideRadius : (isTouch ? 28 : 20);
       for (let i = this.hitItems.length - 1; i >= 0; i--) {
         const it = this.hitItems[i];
         const d = Math.hypot(sx - it.sx, sy - it.sy);
@@ -773,14 +889,24 @@ window.PurahMap = (function () {
       if (!w || !h) return;
 
       ctx.save();
-      ctx.scale(this.dpr, this.dpr);
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
       // Fundo base por camada
       ctx.fillStyle = this.layer === "depths" ? "#08060d" : this.layer === "sky" ? "#0b141c" : "#070b0f";
       ctx.fillRect(0, 0, w, h);
 
-      const topLeft = this.screenToWorld(0, 0);
-      const botRight = this.screenToWorld(w, h);
+      const rotated = Boolean(this._viewRotationRad);
+      let topLeft;
+      let botRight;
+      if (rotated) {
+        // Expand unrotated bounds to enclosing diagonal circle so rotating corners never clip
+        const halfDiag = Math.hypot(w / 2, h / 2) / this.zoom;
+        topLeft = { x: this.camX - halfDiag, z: this.camZ - halfDiag };
+        botRight = { x: this.camX + halfDiag, z: this.camZ + halfDiag };
+      } else {
+        topLeft = this.screenToWorld(0, 0);
+        botRight = this.screenToWorld(w, h);
+      }
 
       const minCol = Math.max(0, Math.floor((topLeft.x - WORLD_X_MIN) / TILE_WORLD));
       const maxCol = Math.min(COLS - 1, Math.floor((botRight.x - WORLD_X_MIN) / TILE_WORLD));
@@ -791,6 +917,10 @@ window.PurahMap = (function () {
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = "high";
 
+      // Pass 1: Terrain, fog masks, radar ring, Hero's Path (rotated in GPU transform if heading-up)
+      this._projectRotated = false;
+      ctx.save();
+      this._applyViewTransform(ctx);
       this._drawMapTiles(ctx, topLeft, botRight, minCol, maxCol, minRow, maxRow, wantHighLod);
 
       // Anel do radar no Modo Auxílio (embaixo da trilha e dos marcadores)
@@ -809,6 +939,11 @@ window.PurahMap = (function () {
       if (this.selected && this.selected.raw && this.selected.raw.path) {
         this._drawSelectedPath(ctx, this.selected.raw.path);
       }
+      ctx.restore();
+
+      // Pass 2: Upright markers, NPCs, pins, labels & player arrow (screen-aligned via rotated worldToScreen)
+      this._projectRotated = rotated;
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
       // Entidades vivas (NPCs, Animais, Plantas, Monstros) e NPCs com missão secundária disponível
       if (this.entitiesData && (this.enabledEntities.size || (this.showQuests && this.questsData && this.snapshot) || this.entityNameFilter)) {
@@ -837,6 +972,12 @@ window.PurahMap = (function () {
 
       // Seta do Link (sempre por cima)
       this._drawPlayer(ctx);
+      this._projectRotated = false;
+
+      // Indicador orbital de Norte ("N") quando o Mini-Mapa está em modo rotacionado (Heading-Up)
+      if (rotated) {
+        this._drawNorthBadge(ctx, w, h, this._viewRotationRad);
+      }
 
       // Mira Zonai central no modo controle (Gamepad)
       if (this.showCrosshair) {
@@ -952,7 +1093,7 @@ window.PurahMap = (function () {
         mctx.save();
         mctx.setTransform(1, 0, 0, 1, 0, 0);
         mctx.clearRect(0, 0, this._maskCanvas.width, this._maskCanvas.height);
-        mctx.scale(this.dpr, this.dpr);
+        this._applyViewTransform(mctx);
 
         for (let i = 0; i < lightroots.length; i++) {
           if (!doneArr[i]) continue;
@@ -977,7 +1118,7 @@ window.PurahMap = (function () {
           rctx.save();
           rctx.setTransform(1, 0, 0, 1, 0, 0);
           rctx.clearRect(0, 0, this._revealCanvas.width, this._revealCanvas.height);
-          rctx.scale(this.dpr, this.dpr);
+          this._applyViewTransform(rctx);
           rctx.imageSmoothingEnabled = true;
           rctx.imageSmoothingQuality = "high";
           this._drawTileRange(rctx, "depths", minCol, maxCol, minRow, maxRow, wantHighLod);
@@ -1006,7 +1147,7 @@ window.PurahMap = (function () {
       mctx.save();
       mctx.setTransform(1, 0, 0, 1, 0, 0);
       mctx.clearRect(0, 0, this._maskCanvas.width, this._maskCanvas.height);
-      mctx.scale(this.dpr, this.dpr);
+      this._applyViewTransform(mctx);
 
       let drewMask = false;
       const borderDraws = [];
@@ -1046,7 +1187,7 @@ window.PurahMap = (function () {
         rctx.save();
         rctx.setTransform(1, 0, 0, 1, 0, 0);
         rctx.clearRect(0, 0, this._revealCanvas.width, this._revealCanvas.height);
-        rctx.scale(this.dpr, this.dpr);
+        this._applyViewTransform(rctx);
         rctx.imageSmoothingEnabled = true;
         rctx.imageSmoothingQuality = "high";
         this._drawTileRange(rctx, this.layer, minCol, maxCol, minRow, maxRow, wantHighLod);
@@ -1559,7 +1700,8 @@ window.PurahMap = (function () {
       ctx.fill();
 
       // Rotação: heading 0° = Norte (-Z, para cima na tela), sentido horário
-      const ang = ((pos.heading || 0) * Math.PI) / 180;
+      // No modo Heading-Up, soma _viewRotationRad (-heading) para Link apontar sempre para cima (0°)
+      const ang = ((pos.heading || 0) * Math.PI) / 180 + (this._projectRotated ? this._viewRotationRad : 0);
       ctx.rotate(ang);
 
       ctx.fillStyle = "#ffd640";
@@ -1574,6 +1716,36 @@ window.PurahMap = (function () {
       ctx.fill();
       ctx.stroke();
 
+      ctx.restore();
+    }
+
+    _drawNorthBadge(ctx, w, h, rotRad) {
+      const cx = w / 2;
+      const cy = h / 2;
+      const dirX = Math.sin(rotRad);
+      const dirY = -Math.cos(rotRad);
+      const pad = 16;
+      const maxX = Math.max(12, cx - pad);
+      const maxY = Math.max(12, cy - pad);
+      const tx = Math.abs(dirX) > 1e-4 ? maxX / Math.abs(dirX) : Infinity;
+      const ty = Math.abs(dirY) > 1e-4 ? maxY / Math.abs(dirY) : Infinity;
+      const dist = Math.min(tx, ty);
+      const bx = cx + dirX * dist;
+      const by = cy + dirY * dist;
+
+      ctx.save();
+      ctx.fillStyle = "rgba(10, 17, 22, 0.9)";
+      ctx.strokeStyle = "#ff5f68";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(bx, by, 9.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#ff858c";
+      ctx.font = "800 10px 'Segoe UI', sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("N", bx, by + 0.5);
       ctx.restore();
     }
   }

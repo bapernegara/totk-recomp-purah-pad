@@ -50,11 +50,10 @@ _UI_PREF_ENUMS: dict[str, tuple[str, ...]] = {
     "layer": ("sky", "surface", "depths"),
     "activeTab": ("map", "inventory", "quests", "archives", "wiki"),
     "uiScale": ("auto", "80", "90", "100", "115", "125"),
-    "displayMode": ("window", "overlay"),
-    "overlayLayout": ("fullscreen", "hud_corner", "side_panel"),
+    "displayMode": ("auto", "window", "overlay"),
+    "overlayLayout": ("fullscreen", "side_right", "side_left", "custom", "hud_corner"),
     "overlayCorner": ("top-right", "top-left", "bottom-right", "bottom-left"),
     "overlaySize": ("small", "medium", "large"),
-    "overlayGamepadCombo": ("lb_back", "l3_r3", "lb_rb_back", "back_start", "none"),
 }
 _UI_PREF_BOOLS = (
     "fogOfWar",
@@ -81,6 +80,8 @@ _UI_PREF_FLOATS: dict[str, tuple[float, float]] = {
 }
 _UI_PREF_STRS = ("nearbyFilter", "invCat", "questCat", "questStatus", "archiveSub", "archiveCat", "wikiCat")
 _ALLOWED_ENTITY_KEYS = ("npcs", "animals", "plants", "monsters")
+_HOTKEY_KEYS = ("overlayHotkey", "minimapHotkey", "statusHotkey", "sidePanelHotkey")
+_GP_COMBO_KEYS = ("overlayGamepadCombo", "minimapGamepadCombo", "statusGamepadCombo", "sidePanelGamepadCombo")
 _HOST_PREF_KEYS = frozenset({
     "displayMode",
     "overlayLayout",
@@ -88,17 +89,121 @@ _HOST_PREF_KEYS = frozenset({
     "overlaySize",
     "overlayOpacity",
     "overlayPassiveHud",
-    "overlayHotkey",
-    "overlayGamepadCombo",
+    *_HOTKEY_KEYS,
+    *_GP_COMBO_KEYS,
+    "overlayWidgets",
 })
-_HOTKEY_RE = re.compile(r"^[A-Za-z0-9+~` ]{1,28}$")
+_HOTKEY_RE = re.compile(r"^[A-Za-z0-9+~`\-=\[\]\\;,./ ]{1,32}$")
+_GP_CANONICAL_BTNS: dict[str, str] = {
+    "a": "A", "b": "B", "x": "X", "y": "Y",
+    "lb": "LB", "rb": "RB", "lt": "LT", "rt": "RT",
+    "back": "Back", "view": "Back", "select": "Back", "minus": "Back",
+    "start": "Start", "menu": "Start", "plus": "Start",
+    "l3": "L3", "ls": "L3", "r3": "R3", "rs": "R3",
+    "dpadup": "DPadUp", "up": "DPadUp",
+    "dpaddown": "DPadDown", "down": "DPadDown",
+    "dpadleft": "DPadLeft", "left": "DPadLeft",
+    "dpadright": "DPadRight", "right": "DPadRight",
+}
+_GP_LEGACY_ALIASES: dict[str, str] = {
+    "lb_back": "LB+Back",
+    "l3_r3": "L3+R3",
+    "lb_rb_back": "LB+RB+Back",
+    "back_start": "Back+Start",
+    "none": "none",
+}
+_V2_SCHEMA_VERSION = 2
+
+_DEFAULT_OVERLAY_WIDGETS: dict[str, dict[str, Any]] = {
+    "panel": {"preset": "fullscreen", "x": 3.0, "y": 3.0, "w": 94.0, "h": 92.0},
+    "minimap": {"enabled": True, "x": 80.5, "y": 3.0, "w": 18.0, "h": 30.0, "zoom": 0.34, "rotate": False},
+    "status": {"enabled": True, "x": 80.5, "y": 34.0, "w": 18.0, "h": 18.0},
+    "toast": {"enabled": True, "x": 34.0, "y": 4.0, "w": 32.0, "h": 7.5},
+}
 
 
-def _sanitize_ui_prefs(raw: Any) -> dict[str, Any]:
+def _sanitize_gp_combo(val: Any) -> str | None:
+    if not isinstance(val, str):
+        return None
+    s = val.strip()
+    if not s:
+        return None
+    low = s.lower()
+    if low in _GP_LEGACY_ALIASES:
+        return _GP_LEGACY_ALIASES[low]
+    parts = [p.strip().lower() for p in s.split("+") if p.strip()]
+    if not parts or len(parts) > 4:
+        return None
+    canon: list[str] = []
+    for p in parts:
+        c = _GP_CANONICAL_BTNS.get(p)
+        if not c:
+            return None
+        if c not in canon:
+            canon.append(c)
+    return "+".join(canon) if canon else "none"
+
+
+def _clamp_f(val: Any, lo: float, hi: float, fallback: float) -> float:
+    if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val):
+        return round(max(lo, min(hi, float(val))), 2)
+    return fallback
+
+
+def _sanitize_overlay_widgets(raw: Any) -> dict[str, dict[str, Any]]:
+    base = {k: dict(v) for k, v in _DEFAULT_OVERLAY_WIDGETS.items()}
+    if not isinstance(raw, dict):
+        return base
+    p = raw.get("panel")
+    if isinstance(p, dict):
+        pr = p.get("preset")
+        if pr in ("fullscreen", "side_right", "side_left", "custom"):
+            base["panel"]["preset"] = pr
+        base["panel"]["x"] = _clamp_f(p.get("x"), 0.0, 90.0, base["panel"]["x"])
+        base["panel"]["y"] = _clamp_f(p.get("y"), 0.0, 90.0, base["panel"]["y"])
+        base["panel"]["w"] = _clamp_f(p.get("w"), 22.0, 100.0, base["panel"]["w"])
+        base["panel"]["h"] = _clamp_f(p.get("h"), 25.0, 100.0, base["panel"]["h"])
+    mm = raw.get("minimap")
+    if isinstance(mm, dict):
+        if isinstance(mm.get("enabled"), bool):
+            base["minimap"]["enabled"] = mm["enabled"]
+        base["minimap"]["x"] = _clamp_f(mm.get("x"), 0.0, 95.0, base["minimap"]["x"])
+        base["minimap"]["y"] = _clamp_f(mm.get("y"), 0.0, 95.0, base["minimap"]["y"])
+        base["minimap"]["w"] = _clamp_f(mm.get("w"), 10.0, 55.0, base["minimap"]["w"])
+        base["minimap"]["h"] = _clamp_f(mm.get("h"), 14.0, 65.0, base["minimap"]["h"])
+        base["minimap"]["zoom"] = _clamp_f(mm.get("zoom"), 0.10, 1.40, base["minimap"]["zoom"])
+        if isinstance(mm.get("rotate"), bool):
+            base["minimap"]["rotate"] = mm["rotate"]
+    st = raw.get("status")
+    if isinstance(st, dict):
+        if isinstance(st.get("enabled"), bool):
+            base["status"]["enabled"] = st["enabled"]
+        base["status"]["x"] = _clamp_f(st.get("x"), 0.0, 95.0, base["status"]["x"])
+        base["status"]["y"] = _clamp_f(st.get("y"), 0.0, 95.0, base["status"]["y"])
+        base["status"]["w"] = _clamp_f(st.get("w"), 10.0, 60.0, base["status"]["w"])
+        base["status"]["h"] = _clamp_f(st.get("h"), 8.0, 60.0, base["status"]["h"])
+    ts = raw.get("toast")
+    if isinstance(ts, dict):
+        if isinstance(ts.get("enabled"), bool):
+            base["toast"]["enabled"] = ts["enabled"]
+        raw_x = ts.get("x")
+        if "w" not in ts and raw_x == 50:
+            base["toast"]["x"] = 34.0
+        else:
+            base["toast"]["x"] = _clamp_f(raw_x, 0.0, 92.0, base["toast"]["x"])
+        base["toast"]["y"] = _clamp_f(ts.get("y"), 0.0, 92.0, base["toast"]["y"])
+        base["toast"]["w"] = _clamp_f(ts.get("w"), 16.0, 80.0, base["toast"]["w"])
+        base["toast"]["h"] = _clamp_f(ts.get("h"), 5.0, 30.0, base["toast"]["h"])
+    return base
+
+
+def _sanitize_ui_prefs(raw: Any, migrate: bool = False) -> dict[str, Any]:
     """Valida e limita campos de preferências da UI antes de salvar em settings.json."""
     if not isinstance(raw, dict):
         return {}
     out: dict[str, Any] = {}
+    if raw.get("overlayLayout") == "side_panel":
+        out["overlayLayout"] = "side_right"
     for k, allowed in _UI_PREF_ENUMS.items():
         v = raw.get(k)
         if isinstance(v, str) and v in allowed:
@@ -118,11 +223,28 @@ def _sanitize_ui_prefs(raw: Any) -> dict[str, Any]:
     op = raw.get("overlayOpacity")
     if isinstance(op, (int, float)) and not isinstance(op, bool) and math.isfinite(op):
         out["overlayOpacity"] = max(30, min(100, int(round(op))))
-    hk = raw.get("overlayHotkey")
-    if isinstance(hk, str):
-        s = hk.strip()
-        if s and _HOTKEY_RE.match(s):
-            out["overlayHotkey"] = s
+    for hk_key in _HOTKEY_KEYS:
+        hk = raw.get(hk_key)
+        if isinstance(hk, str):
+            s = hk.strip()
+            if s.lower() == "none":
+                out[hk_key] = "none"
+            elif s and _HOTKEY_RE.match(s):
+                out[hk_key] = s
+    for gp_key in _GP_COMBO_KEYS:
+        norm = _sanitize_gp_combo(raw.get(gp_key))
+        if norm is not None:
+            out[gp_key] = norm
+    if isinstance(raw.get("overlayWidgets"), dict):
+        out["overlayWidgets"] = _sanitize_overlay_widgets(raw["overlayWidgets"])
+    if isinstance(raw.get("v2Schema"), int):
+        out["v2Schema"] = raw["v2Schema"]
+    if migrate and out.get("v2Schema") != _V2_SCHEMA_VERSION:
+        out["displayMode"] = "auto"
+        out["overlayPassiveHud"] = False
+        if out.get("overlayLayout") == "hud_corner":
+            out["overlayLayout"] = "fullscreen"
+        out["v2Schema"] = _V2_SCHEMA_VERSION
     for k, (lo, hi) in _UI_PREF_FLOATS.items():
         v = raw.get(k)
         if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
@@ -348,7 +470,7 @@ class PurahPadRuntime:
             "lang": self.lang,
             "lang_setting": self.lang_setting,
             "lang_source": self.lang_source,
-            "ui_prefs": _sanitize_ui_prefs(cfg.get("ui_prefs") or {}),
+            "ui_prefs": _sanitize_ui_prefs(cfg.get("ui_prefs") or {}, migrate=True),
         }
 
     def update_settings(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -362,9 +484,10 @@ class PurahPadRuntime:
 
         if isinstance(body.get("ui_prefs"), dict):
             cur_cfg = load_settings()
-            merged_prefs = _sanitize_ui_prefs(cur_cfg.get("ui_prefs") or {})
-            incoming = _sanitize_ui_prefs(body["ui_prefs"])
+            merged_prefs = _sanitize_ui_prefs(cur_cfg.get("ui_prefs") or {}, migrate=True)
+            incoming = _sanitize_ui_prefs(body["ui_prefs"], migrate=False)
             merged_prefs.update(incoming)
+            merged_prefs["v2Schema"] = _V2_SCHEMA_VERSION
             updates["ui_prefs"] = merged_prefs
             if "liveFps" in incoming:
                 self.live_fps = int(incoming["liveFps"])

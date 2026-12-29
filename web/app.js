@@ -78,16 +78,33 @@
     staticLoaded: false,
     liveFps: 60,
     uiScale: "auto",
-    displayMode: "window",
+    displayMode: "auto",
+    effectiveMode: "window",
+    monitorCount: 1,
     overlayLayout: "fullscreen",
     overlayCorner: "top-right",
     overlaySize: "medium",
     overlayOpacity: 92,
-    overlayPassiveHud: true,
+    overlayPassiveHud: false,
     overlayHotkey: "F9",
-    overlayGamepadCombo: "lb_back",
+    overlayGamepadCombo: "LB+Back",
+    minimapHotkey: "F10",
+    minimapGamepadCombo: "LB+DPadUp",
+    statusHotkey: "F8",
+    statusGamepadCombo: "LB+DPadDown",
+    sidePanelHotkey: "F7",
+    sidePanelGamepadCombo: "LB+DPadRight",
     gamepadPrompts: true,
     overlayOpen: false,
+    startupToast: false,
+    editingOverlay: false,
+    v2Schema: 2,
+    overlayWidgets: {
+      panel: { preset: "fullscreen", x: 3, y: 3, w: 94, h: 92 },
+      minimap: { enabled: true, x: 80.5, y: 3, w: 18, h: 30, zoom: 0.34, rotate: false },
+      status: { enabled: true, x: 80.5, y: 34, w: 18, h: 18 },
+      toast: { enabled: true, x: 34, y: 4, w: 32, h: 7.5 },
+    },
     lastHudAt: 0,
   };
 
@@ -165,10 +182,22 @@
       overlayCorner: state.overlayCorner,
       overlaySize: state.overlaySize,
       overlayOpacity: state.overlayOpacity,
-      overlayPassiveHud: state.overlayPassiveHud,
+      overlayPassiveHud: Boolean(
+        state.overlayWidgets &&
+        ((state.overlayWidgets.minimap && state.overlayWidgets.minimap.enabled) ||
+          (state.overlayWidgets.status && state.overlayWidgets.status.enabled))
+      ),
       overlayHotkey: state.overlayHotkey,
       overlayGamepadCombo: state.overlayGamepadCombo,
+      minimapHotkey: state.minimapHotkey,
+      minimapGamepadCombo: state.minimapGamepadCombo,
+      statusHotkey: state.statusHotkey,
+      statusGamepadCombo: state.statusGamepadCombo,
+      sidePanelHotkey: state.sidePanelHotkey,
+      sidePanelGamepadCombo: state.sidePanelGamepadCombo,
       gamepadPrompts: state.gamepadPrompts,
+      v2Schema: 2,
+      overlayWidgets: state.overlayWidgets,
     };
   }
 
@@ -241,22 +270,137 @@
     if (p.uiScale && ["auto", "80", "90", "100", "115", "125"].includes(String(p.uiScale))) {
       state.uiScale = String(p.uiScale);
     }
-    if (p.displayMode && ["window", "overlay"].includes(p.displayMode)) state.displayMode = p.displayMode;
-    if (p.overlayLayout && ["fullscreen", "hud_corner", "side_panel"].includes(p.overlayLayout)) state.overlayLayout = p.overlayLayout;
+    if (p.displayMode && ["auto", "window", "overlay"].includes(p.displayMode)) state.displayMode = p.displayMode;
+    if (p.overlayLayout === "side_panel") state.overlayLayout = "side_right";
+    else if (p.overlayLayout && ["fullscreen", "side_right", "side_left", "custom", "hud_corner"].includes(p.overlayLayout)) {
+      state.overlayLayout = p.overlayLayout === "hud_corner" ? "fullscreen" : p.overlayLayout;
+    }
     if (p.overlayCorner && ["top-right", "top-left", "bottom-right", "bottom-left"].includes(p.overlayCorner)) state.overlayCorner = p.overlayCorner;
     if (p.overlaySize && ["small", "medium", "large"].includes(p.overlaySize)) state.overlaySize = p.overlaySize;
     if (typeof p.overlayOpacity === "number" && Number.isFinite(p.overlayOpacity)) {
       state.overlayOpacity = Math.max(30, Math.min(100, Math.round(p.overlayOpacity)));
     }
     if (typeof p.overlayPassiveHud === "boolean") state.overlayPassiveHud = p.overlayPassiveHud;
+    const normGp = (v, fb) => {
+      if (typeof v !== "string" || !v.trim()) return fb;
+      const legacy = { lb_back: "LB+Back", l3_r3: "L3+R3", lb_rb_back: "LB+RB+Back", back_start: "Back+Start", none: "none" };
+      const low = v.trim().toLowerCase();
+      return legacy[low] || v.trim();
+    };
     if (typeof p.overlayHotkey === "string" && p.overlayHotkey.trim()) state.overlayHotkey = p.overlayHotkey.trim();
-    if (p.overlayGamepadCombo && ["lb_back", "l3_r3", "lb_rb_back", "back_start", "none"].includes(p.overlayGamepadCombo)) {
-      state.overlayGamepadCombo = p.overlayGamepadCombo;
-    }
+    if (typeof p.minimapHotkey === "string" && p.minimapHotkey.trim()) state.minimapHotkey = p.minimapHotkey.trim();
+    if (typeof p.statusHotkey === "string" && p.statusHotkey.trim()) state.statusHotkey = p.statusHotkey.trim();
+    if (typeof p.sidePanelHotkey === "string" && p.sidePanelHotkey.trim()) state.sidePanelHotkey = p.sidePanelHotkey.trim();
+    if (p.overlayGamepadCombo) state.overlayGamepadCombo = normGp(p.overlayGamepadCombo, state.overlayGamepadCombo);
+    if (p.minimapGamepadCombo) state.minimapGamepadCombo = normGp(p.minimapGamepadCombo, state.minimapGamepadCombo);
+    if (p.statusGamepadCombo) state.statusGamepadCombo = normGp(p.statusGamepadCombo, state.statusGamepadCombo);
+    if (p.sidePanelGamepadCombo) state.sidePanelGamepadCombo = normGp(p.sidePanelGamepadCombo, state.sidePanelGamepadCombo);
     if (typeof p.gamepadPrompts === "boolean") state.gamepadPrompts = p.gamepadPrompts;
+    if (p.overlayWidgets && typeof p.overlayWidgets === "object") {
+      const ow = state.overlayWidgets;
+      if (p.overlayWidgets.panel) ow.panel = { ...ow.panel, ...p.overlayWidgets.panel };
+      if (p.overlayWidgets.minimap) ow.minimap = { ...ow.minimap, ...p.overlayWidgets.minimap };
+      if (p.overlayWidgets.status) ow.status = { ...ow.status, ...p.overlayWidgets.status };
+      if (p.overlayWidgets.toast) {
+        const rawT = p.overlayWidgets.toast;
+        ow.toast = { ...ow.toast, ...rawT };
+        if (rawT.w === undefined && rawT.x === 50) ow.toast.x = 34;
+      }
+      if (typeof ow.status.w !== "number") ow.status.w = 18;
+      if (typeof ow.status.h !== "number") ow.status.h = 18;
+      if (typeof ow.toast.w !== "number") ow.toast.w = 32;
+      if (typeof ow.toast.h !== "number") ow.toast.h = 7.5;
+      if (typeof ow.minimap.rotate !== "boolean") ow.minimap.rotate = false;
+      if (typeof ow.minimap.zoom !== "number") ow.minimap.zoom = 0.34;
+    }
+    if (p.v2Schema !== 2) {
+      state.displayMode = "auto";
+      state.v2Schema = 2;
+    }
     applyDisplayPrefsToDOM();
     mapCtrl.dirty = true;
     return true;
+  }
+
+  function formatGpCombo(code) {
+    const legacy = { lb_back: "LB + Back", l3_r3: "L3 + R3", lb_rb_back: "LB + RB + Back", back_start: "Back + Start", none: "—" };
+    if (!code) return "—";
+    if (legacy[code]) return legacy[code];
+    return String(code).split("+").join(" + ");
+  }
+
+  function applyOverlayWidgetsToDOM() {
+    const ow = state.overlayWidgets;
+    const isOv = state.effectiveMode === "overlay";
+    const passive = isOv && !state.overlayOpen && !state.editingOverlay;
+    const shell = $("purah-shell");
+    if (shell) {
+      shell.classList.remove("ov-fullscreen", "ov-side_right", "ov-side_left", "ov-custom", "shell-compact");
+      if (isOv) {
+        const preset = ow.panel.preset || state.overlayLayout || "fullscreen";
+        shell.classList.add("ov-" + preset);
+        if (preset === "custom") {
+          shell.style.left = `${ow.panel.x}%`;
+          shell.style.top = `${ow.panel.y}%`;
+          shell.style.width = `${ow.panel.w}%`;
+          shell.style.height = `${ow.panel.h}%`;
+          shell.style.right = "auto";
+          shell.style.bottom = "auto";
+          if (ow.panel.w < 56) shell.classList.add("shell-compact");
+        } else {
+          shell.style.left = shell.style.top = shell.style.width = shell.style.height = shell.style.right = shell.style.bottom = "";
+          if (preset === "side_right" || preset === "side_left") shell.classList.add("shell-compact");
+        }
+      } else {
+        shell.style.left = shell.style.top = shell.style.width = shell.style.height = shell.style.right = shell.style.bottom = "";
+      }
+    }
+
+    const mmCard = $("hud-minimap-card");
+    if (mmCard) {
+      mmCard.style.left = `${ow.minimap.x}%`;
+      mmCard.style.top = `${ow.minimap.y}%`;
+      mmCard.style.width = `${ow.minimap.w}%`;
+      mmCard.style.height = `${ow.minimap.h}%`;
+      const showMm = state.editingOverlay || (passive && Boolean(ow.minimap.enabled));
+      mmCard.classList.toggle("hidden", !showMm);
+      mmCard.classList.toggle("widget-hidden-preview", state.editingOverlay && !ow.minimap.enabled);
+    }
+
+    const stCard = $("hud-status-card");
+    if (stCard) {
+      const sw = typeof ow.status.w === "number" ? ow.status.w : 18;
+      const sh = typeof ow.status.h === "number" ? ow.status.h : 18;
+      stCard.style.left = `${ow.status.x}%`;
+      stCard.style.top = `${ow.status.y}%`;
+      stCard.style.width = `${sw}%`;
+      stCard.style.height = `${sh}%`;
+      stCard.style.setProperty("--widget-scale", String(Math.max(0.72, Math.min(1.85, sw / 18)).toFixed(2)));
+      const showSt = state.editingOverlay || (passive && Boolean(ow.status.enabled));
+      stCard.classList.toggle("hidden", !showSt);
+      stCard.classList.toggle("widget-hidden-preview", state.editingOverlay && !ow.status.enabled);
+    }
+
+    const toast = $("overlay-startup-toast");
+    if (toast) {
+      const tw = typeof ow.toast.w === "number" ? ow.toast.w : 32;
+      const th = typeof ow.toast.h === "number" ? ow.toast.h : 7.5;
+      toast.style.left = `${ow.toast.x}%`;
+      toast.style.top = `${ow.toast.y}%`;
+      toast.style.width = `${tw}%`;
+      toast.style.height = `${th}%`;
+      toast.style.setProperty("--widget-scale", String(Math.max(0.72, Math.min(1.85, tw / 32)).toFixed(2)));
+      const toastTxt = $("overlay-startup-toast-text");
+      if (toastTxt) {
+        toastTxt.textContent = tr("toast.overlayActive", {
+          hk: state.overlayHotkey || "F9",
+          gp: formatGpCombo(state.overlayGamepadCombo),
+        });
+      }
+      const showToast = state.editingOverlay || (passive && state.startupToast && Boolean(ow.toast.enabled));
+      toast.classList.toggle("hidden", !showToast);
+      toast.classList.toggle("widget-hidden-preview", state.editingOverlay && !ow.toast.enabled);
+    }
   }
 
   function applyDisplayPrefsToDOM() {
@@ -264,10 +408,15 @@
     const scale = state.uiScale === "auto" ? 1 : Number(state.uiScale) / 100;
     document.body.style.zoom = scale === 1 ? "" : String(scale);
     const isNative = Boolean(window.__PURAH_NATIVE__ || new URLSearchParams(location.search).get("native") === "1");
+    if (!isNative && state.displayMode !== "auto") state.effectiveMode = state.displayMode;
     document.body.classList.toggle("native-window", isNative);
     const winCtrls = $("native-win-controls");
     if (winCtrls) winCtrls.classList.toggle("hidden", !isNative);
-    document.body.classList.toggle("mode-overlay", state.displayMode === "overlay");
+    const isOv = state.effectiveMode === "overlay";
+    document.body.classList.toggle("mode-overlay", isOv);
+    document.body.classList.toggle("overlay-passive", isOv && !state.overlayOpen && !state.editingOverlay);
+    document.body.classList.toggle("overlay-editing", state.editingOverlay);
+    applyOverlayWidgetsToDOM();
     if (gpCtrl) gpCtrl.setShowPrompts(state.gamepadPrompts);
     const bd = $("sidebar-backdrop");
     if (bd) bd.classList.toggle("hidden", state.sidebarCollapsed || window.innerWidth > 860);
@@ -2601,26 +2750,38 @@
     if ($("sel-live-fps")) $("sel-live-fps").value = String(state.liveFps);
     if ($("sel-ui-scale")) $("sel-ui-scale").value = String(state.uiScale);
     if ($("sel-display-mode")) $("sel-display-mode").value = state.displayMode;
-    if ($("sel-overlay-layout")) $("sel-overlay-layout").value = state.overlayLayout;
-    if ($("sel-overlay-corner")) $("sel-overlay-corner").value = state.overlayCorner;
-    if ($("sel-overlay-size")) $("sel-overlay-size").value = state.overlaySize;
+    if ($("sel-overlay-layout")) $("sel-overlay-layout").value = state.overlayWidgets.panel.preset || state.overlayLayout;
     if ($("rng-overlay-opacity")) $("rng-overlay-opacity").value = String(state.overlayOpacity);
     if ($("val-overlay-opacity")) $("val-overlay-opacity").textContent = `${state.overlayOpacity}%`;
-    if ($("btn-record-hotkey")) $("btn-record-hotkey").textContent = state.overlayHotkey;
-    if ($("sel-overlay-gp")) $("sel-overlay-gp").value = state.overlayGamepadCombo;
-    if ($("chk-overlay-passive")) $("chk-overlay-passive").checked = state.overlayPassiveHud;
+    const mmZoom = state.overlayWidgets.minimap.zoom || 0.34;
+    if ($("rng-minimap-zoom")) $("rng-minimap-zoom").value = String(mmZoom);
+    if ($("val-minimap-zoom")) $("val-minimap-zoom").textContent = `${Math.round((mmZoom / 0.34) * 100)}%`;
+    if ($("chk-minimap-rotate")) $("chk-minimap-rotate").checked = Boolean(state.overlayWidgets.minimap.rotate);
+    const setBtnText = (id, txt) => { if ($(id)) $(id).textContent = txt === "none" ? tr("settings.gpNone") : txt; };
+    setBtnText("btn-record-hotkey", state.overlayHotkey || "F9");
+    setBtnText("btn-record-hk-minimap", state.minimapHotkey || "F10");
+    setBtnText("btn-record-hk-status", state.statusHotkey || "F8");
+    setBtnText("btn-record-hk-sidepanel", state.sidePanelHotkey || "F7");
+    setBtnText("btn-record-gp-overlay", state.overlayGamepadCombo || "LB+Back");
+    setBtnText("btn-record-gp-minimap", state.minimapGamepadCombo || "LB+DPadUp");
+    setBtnText("btn-record-gp-status", state.statusGamepadCombo || "LB+DPadDown");
+    setBtnText("btn-record-gp-sidepanel", state.sidePanelGamepadCombo || "LB+DPadRight");
+    if ($("chk-hud-minimap")) $("chk-hud-minimap").checked = Boolean(state.overlayWidgets.minimap.enabled);
+    if ($("chk-hud-status")) $("chk-hud-status").checked = Boolean(state.overlayWidgets.status.enabled);
+    if ($("chk-hud-toast")) $("chk-hud-toast").checked = Boolean(state.overlayWidgets.toast.enabled);
     if ($("chk-gp-prompts")) $("chk-gp-prompts").checked = state.gamepadPrompts;
     $("settings-modal").classList.remove("hidden");
   };
   $("btn-close-settings").onclick = $("btn-close-settings-2").onclick = () => $("settings-modal").classList.add("hidden");
 
-  // Bindings das novas configurações Beta v2.0
+  // Bindings das configurações v2.0-beta.2
   const bindPrefSel = (id, key, parseFn) => {
     const el = $(id);
     if (!el) return;
     el.addEventListener("change", () => {
       state[key] = parseFn ? parseFn(el.value) : el.value;
       if (key === "liveFps") mapCtrl.setLiveFps(state.liveFps);
+      if (key === "overlayLayout") state.overlayWidgets.panel.preset = state.overlayLayout;
       applyDisplayPrefsToDOM();
       saveAllPrefs(true);
     });
@@ -2629,9 +2790,6 @@
   bindPrefSel("sel-ui-scale", "uiScale");
   bindPrefSel("sel-display-mode", "displayMode");
   bindPrefSel("sel-overlay-layout", "overlayLayout");
-  bindPrefSel("sel-overlay-corner", "overlayCorner");
-  bindPrefSel("sel-overlay-size", "overlaySize");
-  bindPrefSel("sel-overlay-gp", "overlayGamepadCombo");
   if ($("rng-overlay-opacity")) {
     $("rng-overlay-opacity").addEventListener("input", (e) => {
       state.overlayOpacity = Math.max(30, Math.min(100, Number(e.target.value) || 92));
@@ -2640,12 +2798,35 @@
       saveAllPrefs(false);
     });
   }
-  if ($("chk-overlay-passive")) {
-    $("chk-overlay-passive").addEventListener("change", (e) => {
-      state.overlayPassiveHud = e.target.checked;
+  const setMinimapZoom = (nextZoom, saveImmediate = false) => {
+    const z = Math.round(Math.max(0.12, Math.min(1.20, Number(nextZoom) || 0.34)) * 100) / 100;
+    state.overlayWidgets.minimap.zoom = z;
+    if ($("rng-minimap-zoom")) $("rng-minimap-zoom").value = String(z);
+    if ($("val-minimap-zoom")) $("val-minimap-zoom").textContent = `${Math.round((z / 0.34) * 100)}%`;
+    saveAllPrefs(saveImmediate);
+  };
+  if ($("rng-minimap-zoom")) $("rng-minimap-zoom").addEventListener("input", (e) => setMinimapZoom(e.target.value, false));
+  if ($("btn-mm-zoom-out")) $("btn-mm-zoom-out").onclick = () => setMinimapZoom((state.overlayWidgets.minimap.zoom || 0.34) - 0.04, true);
+  if ($("btn-mm-zoom-in")) $("btn-mm-zoom-in").onclick = () => setMinimapZoom((state.overlayWidgets.minimap.zoom || 0.34) + 0.04, true);
+  if ($("chk-minimap-rotate")) {
+    $("chk-minimap-rotate").addEventListener("change", (e) => {
+      state.overlayWidgets.minimap.rotate = e.target.checked;
+      refreshEditorSelection();
       saveAllPrefs(true);
     });
   }
+  const bindHudChk = (id, wKey) => {
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener("change", (e) => {
+      state.overlayWidgets[wKey].enabled = e.target.checked;
+      applyDisplayPrefsToDOM();
+      saveAllPrefs(true);
+    });
+  };
+  bindHudChk("chk-hud-minimap", "minimap");
+  bindHudChk("chk-hud-status", "status");
+  bindHudChk("chk-hud-toast", "toast");
   if ($("chk-gp-prompts")) {
     $("chk-gp-prompts").addEventListener("change", (e) => {
       state.gamepadPrompts = e.target.checked;
@@ -2653,21 +2834,29 @@
       saveAllPrefs(true);
     });
   }
-  if ($("btn-record-hotkey")) {
-    let recordingHk = false;
-    const btnHk = $("btn-record-hotkey");
-    btnHk.onclick = () => {
-      if (recordingHk) return;
-      recordingHk = true;
-      btnHk.classList.add("recording");
-      btnHk.textContent = tr("settings.ovHotkeyRecord");
+
+  let activeRecorderCleanup = null;
+  function bindHotkeyRecorder(btnId, clearId, stateKey) {
+    const btn = $(btnId);
+    const clr = $(clearId);
+    if (clr) {
+      clr.onclick = () => {
+        if (activeRecorderCleanup) activeRecorderCleanup();
+        state[stateKey] = "none";
+        if (btn) btn.textContent = tr("settings.gpNone");
+        applyOverlayWidgetsToDOM();
+        saveAllPrefs(true);
+      };
+    }
+    if (!btn) return;
+    btn.onclick = () => {
+      if (activeRecorderCleanup) activeRecorderCleanup();
+      btn.classList.add("recording");
+      btn.textContent = tr("settings.ovHotkeyRecord");
       const onKey = (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
-        if (ev.key === "Escape") {
-          cleanup();
-          return;
-        }
+        if (ev.key === "Escape") { cleanup(); return; }
         if (["Control", "Alt", "Shift", "Meta"].includes(ev.key)) return;
         const parts = [];
         if (ev.ctrlKey) parts.push("Ctrl");
@@ -2676,21 +2865,121 @@
         let k = ev.key;
         if (k === " ") k = "Space";
         else if (k === "`") k = "~";
+        else if (k === "Backspace") k = "Backspace";
+        else if (k === "Delete") k = "Delete";
         else if (k.length === 1) k = k.toUpperCase();
         parts.push(k);
-        state.overlayHotkey = parts.join("+");
+        state[stateKey] = parts.join("+");
         cleanup();
+        applyOverlayWidgetsToDOM();
         saveAllPrefs(true);
       };
       const cleanup = () => {
-        recordingHk = false;
-        btnHk.classList.remove("recording");
-        btnHk.textContent = state.overlayHotkey;
+        btn.classList.remove("recording");
+        btn.textContent = state[stateKey] === "none" ? tr("settings.gpNone") : state[stateKey];
         window.removeEventListener("keydown", onKey, true);
+        if (activeRecorderCleanup === cleanup) activeRecorderCleanup = null;
       };
+      activeRecorderCleanup = cleanup;
       window.addEventListener("keydown", onKey, true);
     };
   }
+
+  const GP_BTN_NAMES = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Back", "Start", "L3", "R3", "DPadUp", "DPadDown", "DPadLeft", "DPadRight"];
+  function bindGamepadComboRecorder(btnId, clearId, stateKey) {
+    const btn = $(btnId);
+    const clr = $(clearId);
+    if (clr) {
+      clr.onclick = () => {
+        if (activeRecorderCleanup) activeRecorderCleanup();
+        state[stateKey] = "none";
+        if (btn) btn.textContent = tr("settings.gpNone");
+        applyOverlayWidgetsToDOM();
+        saveAllPrefs(true);
+      };
+    }
+    if (!btn) return;
+    btn.onclick = () => {
+      if (activeRecorderCleanup) activeRecorderCleanup();
+      window.__purahPadRecording = true;
+      postHostMsg({ type: "set_recording_pad", active: true });
+      btn.classList.add("recording");
+      btn.textContent = tr("settings.gpRecord");
+
+      let peakSet = new Set();
+      let hadInput = false;
+      let holdSince = 0;
+      let rafId = 0;
+      let active = true;
+
+      const finish = (commit) => {
+        if (!active) return;
+        active = false;
+        cancelAnimationFrame(rafId);
+        window.__purahPadRecording = false;
+        postHostMsg({ type: "set_recording_pad", active: false });
+        btn.classList.remove("recording");
+        window.removeEventListener("keydown", onEsc, true);
+        if (commit && peakSet.size > 0) {
+          const ordered = GP_BTN_NAMES.filter((n) => peakSet.has(n)).slice(0, 4);
+          state[stateKey] = ordered.join("+");
+          applyOverlayWidgetsToDOM();
+          saveAllPrefs(true);
+        }
+        btn.textContent = state[stateKey] === "none" ? tr("settings.gpNone") : state[stateKey];
+        if (activeRecorderCleanup === cancel) activeRecorderCleanup = null;
+      };
+      const cancel = () => finish(false);
+      const onEsc = (ev) => {
+        if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); cancel(); }
+      };
+      window.addEventListener("keydown", onEsc, true);
+      activeRecorderCleanup = cancel;
+
+      const poll = (now) => {
+        if (!active) return;
+        const pressed = [];
+        const np = gpCtrl && gpCtrl._nativePad;
+        if (np && np.connected) {
+          const m = np.buttons || 0;
+          for (let i = 0; i < GP_BTN_NAMES.length; i++) {
+            if ((m & (1 << i)) !== 0) pressed.push(GP_BTN_NAMES[i]);
+          }
+        } else if (navigator.getGamepads) {
+          const pads = navigator.getGamepads();
+          for (let p = 0; p < pads.length; p++) {
+            if (pads[p] && pads[p].connected) {
+              for (let i = 0; i < GP_BTN_NAMES.length; i++) {
+                if (pads[p].buttons[i] && pads[p].buttons[i].pressed) pressed.push(GP_BTN_NAMES[i]);
+              }
+              break;
+            }
+          }
+        }
+        if (pressed.length > 0) {
+          if (!hadInput) holdSince = now;
+          hadInput = true;
+          pressed.forEach((n) => { if (peakSet.size < 4) peakSet.add(n); });
+          btn.textContent = GP_BTN_NAMES.filter((n) => peakSet.has(n)).join("+");
+          if (now - holdSince > 1400) { finish(true); return; }
+        } else if (hadInput) {
+          finish(true);
+          return;
+        }
+        rafId = requestAnimationFrame(poll);
+      };
+      rafId = requestAnimationFrame(poll);
+    };
+  }
+
+  bindHotkeyRecorder("btn-record-hotkey", "btn-clear-hk-overlay", "overlayHotkey");
+  bindHotkeyRecorder("btn-record-hk-minimap", "btn-clear-hk-minimap", "minimapHotkey");
+  bindHotkeyRecorder("btn-record-hk-status", "btn-clear-hk-status", "statusHotkey");
+  bindHotkeyRecorder("btn-record-hk-sidepanel", "btn-clear-hk-sidepanel", "sidePanelHotkey");
+  bindGamepadComboRecorder("btn-record-gp-overlay", "btn-clear-gp-overlay", "overlayGamepadCombo");
+  bindGamepadComboRecorder("btn-record-gp-minimap", "btn-clear-gp-minimap", "minimapGamepadCombo");
+  bindGamepadComboRecorder("btn-record-gp-status", "btn-clear-gp-status", "statusGamepadCombo");
+  bindGamepadComboRecorder("btn-record-gp-sidepanel", "btn-clear-gp-sidepanel", "sidePanelGamepadCombo");
   if ($("btn-toggle-overlay-now")) {
     $("btn-toggle-overlay-now").onclick = () => {
       if (!postHostMsg({ type: "toggle_overlay" })) {
@@ -2722,31 +3011,405 @@
   if ($("btn-win-max")) $("btn-win-max").onclick = () => postHostMsg({ type: "maximize" });
   if ($("btn-win-close")) $("btn-win-close").onclick = () => postHostMsg({ type: "close" });
 
-  // Eventos vindos do host nativo WebView2 (overlay toggle / HUD passivo)
+  let _lastRgnSig = "";
+  let _lastStatusCardAt = 0;
+
+  function syncOverlayRegionsToHost(force = false) {
+    if (!window.__PURAH_NATIVE__ || state.effectiveMode !== "overlay") return;
+    const vw = Math.round(window.innerWidth || 1);
+    const vh = Math.round(window.innerHeight || 1);
+    if (state.editingOverlay) {
+      const sig = `full:${vw}:${vh}`;
+      if (force || sig !== _lastRgnSig) {
+        _lastRgnSig = sig;
+        postHostMsg({ type: "set_regions", vw, vh, full: true, rects: [] });
+      }
+      return;
+    }
+
+    const rects = [];
+    const pushEl = (el, rad) => {
+      if (!el || el.classList.contains("hidden")) return;
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden") return;
+      const r = el.getBoundingClientRect();
+      if (r.width > 2 && r.height > 2) {
+        rects.push([Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height), rad]);
+      }
+    };
+
+    if (state.overlayOpen) {
+      pushEl($("purah-shell"), 14);
+      pushEl($("gamepad-bar"), 20);
+    } else {
+      pushEl($("hud-minimap-card"), 12);
+      pushEl($("hud-status-card"), 11);
+      pushEl($("overlay-startup-toast"), 22);
+    }
+
+    const sig = `${vw}:${vh}:${JSON.stringify(rects)}`;
+    if (force || sig !== _lastRgnSig) {
+      _lastRgnSig = sig;
+      postHostMsg({ type: "set_regions", vw, vh, full: false, rects });
+    }
+  }
+
+  function compassArrow(dx, dz) {
+    const deg = ((Math.atan2(dx, -dz) * 180) / Math.PI + 360) % 360;
+    const arrows = ["↑", "↗", "→", "↘", "↓", "↙", "←", "↖"];
+    return arrows[Math.round(deg / 45) % 8];
+  }
+
+  function getTopNearbyHudItems(pl, maxCount = 3) {
+    if (!pl || !pl.pos || !state.mapData) return [];
+    const px = pl.pos[0], pz = pl.pos[2];
+    const layer = pl.layer || "surface";
+    const doneAll = (state.snapshot && state.snapshot.progress && state.snapshot.progress.done) || {};
+    const cands = [];
+    for (const meta of mapCtrl.getCategoryMeta()) {
+      if (!mapCtrl.enabledCats.has(meta.key)) continue;
+      const rows = state.mapData[meta.key] || [];
+      const doneArr = doneAll[meta.key] || [];
+      for (let i = 0; i < rows.length; i++) {
+        const it = rows[i];
+        if ((it.layer || "surface") !== layer || !it.position) continue;
+        if (state.hideCompleted && !meta.noHideCompleted && doneArr[i]) continue;
+        const dx = it.position.x - px;
+        const dz = it.position.z - pz;
+        const d = Math.hypot(dx, dz);
+        if (d > 650) continue;
+        cands.push({
+          name: it.display_name || meta.label,
+          dist: Math.round(d),
+          arrow: compassArrow(dx, dz),
+          score: d - ((POI_WEIGHTS[meta.key] || 70) * 0.5),
+        });
+      }
+    }
+    cands.sort((a, b) => a.score - b.score);
+    return cands.slice(0, maxCount);
+  }
+
+  // Eventos vindos do host nativo WebView2 (overlay toggle / auto-screen / startup toast / multi-shortcuts)
   window.__purahHostEvent = (ev) => {
-    if (!ev || ev.type !== "host_state") return;
-    state.displayMode = ev.displayMode || state.displayMode;
+    if (!ev) return;
+    if (ev.type === "host_shortcut") {
+      if (ev.action === "toggle_minimap") {
+        state.overlayWidgets.minimap.enabled = !state.overlayWidgets.minimap.enabled;
+        applyDisplayPrefsToDOM();
+        refreshEditorSelection();
+        requestAnimationFrame(() => syncOverlayRegionsToHost(true));
+        saveAllPrefs(true);
+      } else if (ev.action === "toggle_status") {
+        state.overlayWidgets.status.enabled = !state.overlayWidgets.status.enabled;
+        applyDisplayPrefsToDOM();
+        refreshEditorSelection();
+        requestAnimationFrame(() => syncOverlayRegionsToHost(true));
+        saveAllPrefs(true);
+      } else if (ev.action === "toggle_side_panel") {
+        if (state.overlayWidgets.panel.preset !== "side_right" && state.overlayWidgets.panel.preset !== "side_left") {
+          state.overlayWidgets.panel.preset = "side_right";
+          state.overlayLayout = "side_right";
+        }
+        if (ev.opened) state.overlayOpen = true;
+        applyDisplayPrefsToDOM();
+        refreshEditorSelection();
+        requestAnimationFrame(() => syncOverlayRegionsToHost(true));
+        saveAllPrefs(true);
+      }
+      return;
+    }
+    if (ev.type !== "host_state") return;
+    state.effectiveMode = ev.displayMode || state.effectiveMode;
+    if (ev.configuredMode) state.displayMode = ev.configuredMode;
+    if (typeof ev.monitorCount === "number") state.monitorCount = ev.monitorCount;
     state.overlayOpen = Boolean(ev.overlayOpen);
-    document.body.classList.toggle("mode-overlay", ev.displayMode === "overlay");
-    document.body.classList.toggle("overlay-hud-passive", Boolean(ev.passiveHud));
-    document.body.classList.toggle("overlay-side", ev.displayMode === "overlay" && ev.overlayLayout === "side_panel");
-    if (typeof ev.overlayOpacity === "number") {
-      document.documentElement.style.setProperty("--overlay-alpha", String(ev.overlayOpacity / 100));
-    }
-    if (ev.passiveHud) {
-      mapCtrl.followLink = true;
-      mapCtrl.autoLayer = true;
-      mapCtrl.recenterOnLink();
-    }
-    mapCtrl._resize();
+    state.startupToast = Boolean(ev.startupToast);
+    if (ev.hotkey) state.overlayHotkey = ev.hotkey;
+    if (ev.gpCombo) state.overlayGamepadCombo = ev.gpCombo;
+    if (ev.minimapHotkey) state.minimapHotkey = ev.minimapHotkey;
+    if (ev.minimapGpCombo) state.minimapGamepadCombo = ev.minimapGpCombo;
+    if (ev.statusHotkey) state.statusHotkey = ev.statusHotkey;
+    if (ev.statusGpCombo) state.statusGamepadCombo = ev.statusGpCombo;
+    if (ev.sidePanelHotkey) state.sidePanelHotkey = ev.sidePanelHotkey;
+    if (ev.sidePanelGpCombo) state.sidePanelGamepadCombo = ev.sidePanelGpCombo;
+    if (typeof ev.overlayOpacity === "number") state.overlayOpacity = ev.overlayOpacity;
+    applyDisplayPrefsToDOM();
     if (gpCtrl) gpCtrl._updatePromptBar();
+    requestAnimationFrame(() => syncOverlayRegionsToHost(true));
   };
 
-  // Controlador Gamepad (navegação completa por controle)
+  // Loop dedicado do Mini-Mapa & Coords/Radar HUD independente (nunca buga fora da aba Mapa!)
+  function tickHudLayer() {
+    const mmCard = $("hud-minimap-card");
+    if (mmCard && !mmCard.classList.contains("hidden")) {
+      mapCtrl.renderMiniMap($("hud-minimap-canvas"), {
+        zoom: state.overlayWidgets.minimap.zoom || 0.34,
+        rotate: Boolean(state.overlayWidgets.minimap.rotate),
+      });
+      const pl = (state.live && state.live.player) || (state.snapshot && state.snapshot.player);
+      const mmMeta = $("hud-minimap-meta");
+      if (mmMeta && pl && pl.pos) {
+        mmMeta.textContent = `X:${Math.round(pl.pos[0])} Z:${Math.round(pl.pos[2])} · ${tr("layer." + (pl.layer || "surface"))}`;
+      }
+    }
+    const stCard = $("hud-status-card");
+    const now = performance.now();
+    if (stCard && !stCard.classList.contains("hidden") && (now - _lastStatusCardAt >= 250)) {
+      _lastStatusCardAt = now;
+      const pl = (state.live && state.live.player) || (state.snapshot && state.snapshot.player);
+      const body = $("hud-status-body");
+      if (body) {
+        if (pl && pl.pos) {
+          const hearts = typeof pl.life === "number" ? (pl.life / 4).toFixed(pl.life % 4 === 0 ? 0 : 1) : "—";
+          const rupees = typeof pl.rupees === "number" ? pl.rupees : 0;
+          const top = getTopNearbyHudItems(pl, 3);
+          const listHtml = top.length
+            ? `<div class="hud-radar-list">${top.map((r) => `<div class="hud-radar-row"><span class="hud-radar-name">${esc(r.name)}</span><span class="hud-radar-dist">${r.dist}m ${r.arrow}</span></div>`).join("")}</div>`
+            : "";
+          body.innerHTML =
+            `<div class="hud-vitals-row"><span class="st-hearts">♥ ${hearts}</span><span class="st-rupees">◆ ${rupees}</span><span class="st-layer">${esc(tr("layer." + (pl.layer || "surface")))}</span></div>` +
+            `<div class="hud-vitals-row"><span class="st-coords">X:${Math.round(pl.pos[0])} Z:${Math.round(pl.pos[2])} Y:${Math.round(pl.pos[1])}</span></div>` +
+            listHtml;
+        } else {
+          body.innerHTML = `<div class="hud-vitals-row"><span class="st-layer">PURAH PAD</span></div>`;
+        }
+      }
+    }
+    syncOverlayRegionsToHost(false);
+    requestAnimationFrame(tickHudLayer);
+  }
+  requestAnimationFrame(tickHudLayer);
+
+  // ---------------- Editor Visual de Overlay (Arrastar / Redimensionar / Controle) ----------------
+  const OE_WIDGETS = ["panel", "minimap", "status", "toast"];
+  let oeSelected = "minimap";
+  let oeGrabbed = false;
+
+  function widgetEl(name) {
+    if (name === "panel") return $("purah-shell");
+    if (name === "minimap") return $("hud-minimap-card");
+    if (name === "status") return $("hud-status-card");
+    return $("overlay-startup-toast");
+  }
+
+  function refreshEditorSelection() {
+    OE_WIDGETS.forEach((k) => {
+      const el = widgetEl(k);
+      if (!el) return;
+      el.classList.toggle("widget-selected", state.editingOverlay && k === oeSelected);
+      el.classList.toggle("widget-grabbed", state.editingOverlay && k === oeSelected && oeGrabbed);
+    });
+    const tb = $("overlay-edit-toolbar");
+    if (tb) tb.classList.toggle("hidden", !state.editingOverlay);
+    document.querySelectorAll("[data-oe-preset]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.oePreset === (state.overlayWidgets.panel.preset || state.overlayLayout));
+    });
+    if ($("oe-tog-minimap")) $("oe-tog-minimap").classList.toggle("active", Boolean(state.overlayWidgets.minimap.enabled));
+    if ($("oe-tog-mm-rotate")) $("oe-tog-mm-rotate").classList.toggle("active", Boolean(state.overlayWidgets.minimap.rotate));
+    if ($("oe-tog-status")) $("oe-tog-status").classList.toggle("active", Boolean(state.overlayWidgets.status.enabled));
+  }
+
+  function setOverlayEditMode(active) {
+    state.editingOverlay = Boolean(active);
+    oeGrabbed = false;
+    if (state.editingOverlay) {
+      $("settings-modal").classList.add("hidden");
+      if (state.effectiveMode !== "overlay") {
+        state.effectiveMode = "overlay";
+        state.overlayOpen = true;
+      }
+    } else {
+      saveAllPrefs(true);
+    }
+    applyDisplayPrefsToDOM();
+    refreshEditorSelection();
+  }
+
+  if ($("btn-edit-overlay")) $("btn-edit-overlay").onclick = () => setOverlayEditMode(!state.editingOverlay);
+  if ($("btn-edit-overlay-settings")) $("btn-edit-overlay-settings").onclick = () => setOverlayEditMode(true);
+  if ($("oe-done")) $("oe-done").onclick = () => setOverlayEditMode(false);
+  if ($("oe-tog-minimap")) $("oe-tog-minimap").onclick = () => {
+    state.overlayWidgets.minimap.enabled = !state.overlayWidgets.minimap.enabled;
+    applyOverlayWidgetsToDOM(); refreshEditorSelection(); saveAllPrefs(true);
+  };
+  if ($("oe-tog-mm-rotate")) $("oe-tog-mm-rotate").onclick = () => {
+    state.overlayWidgets.minimap.rotate = !state.overlayWidgets.minimap.rotate;
+    refreshEditorSelection(); saveAllPrefs(true);
+  };
+  if ($("oe-mm-zoom-out")) $("oe-mm-zoom-out").onclick = () => setMinimapZoom((state.overlayWidgets.minimap.zoom || 0.34) - 0.04, true);
+  if ($("oe-mm-zoom-in")) $("oe-mm-zoom-in").onclick = () => setMinimapZoom((state.overlayWidgets.minimap.zoom || 0.34) + 0.04, true);
+  if ($("hud-minimap-card")) {
+    $("hud-minimap-card").addEventListener("wheel", (e) => {
+      if (!state.editingOverlay) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const delta = e.deltaY < 0 ? 0.04 : -0.04;
+      setMinimapZoom((state.overlayWidgets.minimap.zoom || 0.34) + delta, true);
+    }, { passive: false });
+  }
+  if ($("oe-tog-status")) $("oe-tog-status").onclick = () => {
+    state.overlayWidgets.status.enabled = !state.overlayWidgets.status.enabled;
+    applyOverlayWidgetsToDOM(); refreshEditorSelection(); saveAllPrefs(true);
+  };
+  if ($("oe-reset")) $("oe-reset").onclick = () => {
+    state.overlayWidgets = {
+      panel: { preset: "fullscreen", x: 3, y: 3, w: 94, h: 92 },
+      minimap: { enabled: true, x: 80.5, y: 3, w: 18, h: 30, zoom: 0.34, rotate: false },
+      status: { enabled: true, x: 80.5, y: 34, w: 18, h: 18 },
+      toast: { enabled: true, x: 34, y: 4, w: 32, h: 7.5 },
+    };
+    state.overlayLayout = "fullscreen";
+    applyOverlayWidgetsToDOM(); refreshEditorSelection(); saveAllPrefs(true);
+  };
+  document.querySelectorAll("[data-oe-preset]").forEach((b) => {
+    b.addEventListener("click", () => {
+      state.overlayWidgets.panel.preset = b.dataset.oePreset;
+      state.overlayLayout = b.dataset.oePreset;
+      applyOverlayWidgetsToDOM(); refreshEditorSelection(); saveAllPrefs(true);
+    });
+  });
+  document.querySelectorAll("[data-toggle-widget]").forEach((b) => {
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const wk = b.dataset.toggleWidget;
+      if (state.overlayWidgets[wk]) {
+        state.overlayWidgets[wk].enabled = !state.overlayWidgets[wk].enabled;
+        applyOverlayWidgetsToDOM(); refreshEditorSelection(); saveAllPrefs(true);
+      }
+    });
+  });
+
+  // Mouse/Touch drag & resize handlers inside Overlay Edit Mode
+  let dragCtx = null;
+  function startWidgetDrag(e, widgetName, mode) {
+    if (!state.editingOverlay) return;
+    e.preventDefault();
+    e.stopPropagation();
+    oeSelected = widgetName;
+    oeGrabbed = true;
+    const pt = e.touches ? e.touches[0] : e;
+    const w = state.overlayWidgets[widgetName];
+    const r = widgetEl(widgetName).getBoundingClientRect();
+    if (widgetName === "panel" && w.preset !== "custom") {
+      w.preset = "custom";
+      state.overlayLayout = "custom";
+      w.x = (r.left / window.innerWidth) * 100;
+      w.y = (r.top / window.innerHeight) * 100;
+      w.w = (r.width / window.innerWidth) * 100;
+      w.h = (r.height / window.innerHeight) * 100;
+    } else {
+      if (typeof w.w !== "number") w.w = (r.width / window.innerWidth) * 100;
+      if (typeof w.h !== "number") w.h = (r.height / window.innerHeight) * 100;
+    }
+    dragCtx = { widgetName, mode, sx: pt.clientX, sy: pt.clientY, start: { ...w } };
+    refreshEditorSelection();
+  }
+  OE_WIDGETS.forEach((wk) => {
+    const el = widgetEl(wk);
+    if (!el) return;
+    el.addEventListener("mousedown", (e) => {
+      if (e.target.closest(".widget-eye, .widget-resize-handle")) return;
+      startWidgetDrag(e, wk, "move");
+    });
+    el.addEventListener("touchstart", (e) => {
+      if (e.target.closest(".widget-eye, .widget-resize-handle")) return;
+      startWidgetDrag(e, wk, "move");
+    }, { passive: false });
+  });
+  document.querySelectorAll("[data-resize]").forEach((h) => {
+    const wk = h.dataset.resize;
+    h.addEventListener("mousedown", (e) => startWidgetDrag(e, wk, "resize"));
+    h.addEventListener("touchstart", (e) => startWidgetDrag(e, wk, "resize"), { passive: false });
+  });
+  const WIDGET_MIN_SIZES = {
+    panel: [24, 28],
+    minimap: [10, 14],
+    status: [10, 8],
+    toast: [16, 5],
+  };
+  const onDragMove = (e) => {
+    if (!dragCtx) return;
+    const pt = e.touches ? e.touches[0] : e;
+    const dxPct = ((pt.clientX - dragCtx.sx) / window.innerWidth) * 100;
+    const dyPct = ((pt.clientY - dragCtx.sy) / window.innerHeight) * 100;
+    const w = state.overlayWidgets[dragCtx.widgetName];
+    if (dragCtx.mode === "move") {
+      w.x = Math.round(Math.max(0, Math.min(92, dragCtx.start.x + dxPct)) * 10) / 10;
+      w.y = Math.round(Math.max(0, Math.min(92, dragCtx.start.y + dyPct)) * 10) / 10;
+    } else {
+      const [minW, minH] = WIDGET_MIN_SIZES[dragCtx.widgetName] || [10, 8];
+      const maxW = dragCtx.widgetName === "panel" ? 100 : dragCtx.widgetName === "toast" ? 80 : 60;
+      const maxH = dragCtx.widgetName === "panel" ? 100 : dragCtx.widgetName === "toast" ? 30 : 65;
+      w.w = Math.round(Math.max(minW, Math.min(maxW, dragCtx.start.w + dxPct)) * 10) / 10;
+      w.h = Math.round(Math.max(minH, Math.min(maxH, dragCtx.start.h + dyPct)) * 10) / 10;
+    }
+    applyOverlayWidgetsToDOM();
+    if (dragCtx.widgetName === "panel") mapCtrl._resize();
+  };
+  const onDragEnd = () => {
+    if (!dragCtx) return;
+    dragCtx = null;
+    oeGrabbed = false;
+    refreshEditorSelection();
+    saveAllPrefs(true);
+  };
+  window.addEventListener("mousemove", onDragMove);
+  window.addEventListener("touchmove", onDragMove, { passive: false });
+  window.addEventListener("mouseup", onDragEnd);
+  window.addEventListener("touchend", onDragEnd);
+
+  // Controlador Gamepad (navegação completa por controle + Editor de Overlay)
   gpCtrl = window.PurahGamepad
     ? new window.PurahGamepad.GamepadController({
         mapCtrl,
         getActiveTab: () => state.activeTab,
+        onEditorPad: (inp) => {
+          if (inp.b || inp.start) { setOverlayEditMode(false); return; }
+          if (inp.lb || inp.rb) {
+            const idx = OE_WIDGETS.indexOf(oeSelected);
+            oeSelected = OE_WIDGETS[(idx + (inp.rb ? 1 : -1) + OE_WIDGETS.length) % OE_WIDGETS.length];
+            oeGrabbed = false;
+            refreshEditorSelection();
+            return;
+          }
+          if (inp.a) { oeGrabbed = !oeGrabbed; refreshEditorSelection(); return; }
+          if (inp.x && oeSelected !== "panel") {
+            state.overlayWidgets[oeSelected].enabled = !state.overlayWidgets[oeSelected].enabled;
+            applyOverlayWidgetsToDOM(); refreshEditorSelection(); saveAllPrefs(true); return;
+          }
+          if (inp.y && $("oe-reset")) { $("oe-reset").click(); return; }
+          const w = state.overlayWidgets[oeSelected];
+          if (oeGrabbed && (Math.abs(inp.moveX) > 0.01 || Math.abs(inp.moveY) > 0.01)) {
+            if (oeSelected === "panel" && w.preset !== "custom") {
+              const r = widgetEl("panel").getBoundingClientRect();
+              w.preset = "custom"; state.overlayLayout = "custom";
+              w.x = (r.left / window.innerWidth) * 100; w.y = (r.top / window.innerHeight) * 100;
+              w.w = (r.width / window.innerWidth) * 100; w.h = (r.height / window.innerHeight) * 100;
+            }
+            w.x = Math.round(Math.max(0, Math.min(92, w.x + inp.moveX * 36 * inp.dt)) * 10) / 10;
+            w.y = Math.round(Math.max(0, Math.min(92, w.y + inp.moveY * 36 * inp.dt)) * 10) / 10;
+            applyOverlayWidgetsToDOM();
+            if (oeSelected === "panel") mapCtrl._resize();
+          }
+          if (Math.abs(inp.sizeX) > 0.1 || Math.abs(inp.sizeY) > 0.1) {
+            if (oeSelected === "panel" && w.preset !== "custom") {
+              const r = widgetEl("panel").getBoundingClientRect();
+              w.preset = "custom"; state.overlayLayout = "custom";
+              w.x = (r.left / window.innerWidth) * 100; w.y = (r.top / window.innerHeight) * 100;
+              w.w = (r.width / window.innerWidth) * 100; w.h = (r.height / window.innerHeight) * 100;
+            }
+            const [minW, minH] = WIDGET_MIN_SIZES[oeSelected] || [10, 8];
+            const maxW = oeSelected === "panel" ? 100 : oeSelected === "toast" ? 80 : 60;
+            const maxH = oeSelected === "panel" ? 100 : oeSelected === "toast" ? 30 : 65;
+            const curW = typeof w.w === "number" ? w.w : 18;
+            const curH = typeof w.h === "number" ? w.h : 18;
+            w.w = Math.round(Math.max(minW, Math.min(maxW, curW + inp.sizeX * 28 * inp.dt)) * 10) / 10;
+            w.h = Math.round(Math.max(minH, Math.min(maxH, curH + inp.sizeY * 28 * inp.dt)) * 10) / 10;
+            applyOverlayWidgetsToDOM();
+            if (oeSelected === "panel") mapCtrl._resize();
+          }
+        },
         cycleTab: (delta) => {
           const i = VALID_TABS.indexOf(state.activeTab);
           const next = VALID_TABS[(i + delta + VALID_TABS.length) % VALID_TABS.length];
@@ -2783,7 +3446,7 @@
           }
         },
         onBack: () => {
-          if (state.displayMode === "overlay" && state.overlayOpen) {
+          if (state.effectiveMode === "overlay" && state.overlayOpen) {
             postHostMsg({ type: "close" });
           } else if (state.activeTab !== "map") {
             switchTab("map");
@@ -2817,5 +3480,6 @@
   applyDisplayPrefsToDOM();
   syncAllControlUI();
   setupMapSearch();
+  if (window.__PURAH_NATIVE__) postHostMsg({ type: "request_state" });
   checkSetupAndBoot();
 })();

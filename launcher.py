@@ -315,15 +315,36 @@ def _write_hwnd_slot(hwnd_slot_addr: int, hwnd: int | None) -> None:
 
 
 def _build_host_config(prefs: dict[str, Any], mon: dict[str, Any] | None = None) -> dict[str, Any]:
+    if prefs.get("v2Schema") != 2:
+        display_mode = "auto"
+        passive_hud = False
+    else:
+        display_mode = str(prefs.get("displayMode", "auto") or "auto")
+        widgets = prefs.get("overlayWidgets") if isinstance(prefs.get("overlayWidgets"), dict) else {}
+        mm_on = bool((widgets.get("minimap") or {}).get("enabled", False)) if widgets else False
+        st_on = bool((widgets.get("status") or {}).get("enabled", False)) if widgets else False
+        if widgets:
+            passive_hud = mm_on or st_on
+        else:
+            passive_hud = bool(prefs.get("overlayPassiveHud", False))
+    layout = str(prefs.get("overlayLayout", "fullscreen") or "fullscreen")
+    if layout == "side_panel":
+        layout = "side_right"
+    if layout == "hud_corner":
+        layout = "fullscreen"
     cfg: dict[str, Any] = {
-        "displayMode": prefs.get("displayMode", "window"),
-        "overlayLayout": prefs.get("overlayLayout", "fullscreen"),
-        "overlayCorner": prefs.get("overlayCorner", "top-right"),
-        "overlaySize": prefs.get("overlaySize", "medium"),
+        "displayMode": display_mode,
+        "overlayLayout": layout,
         "overlayOpacity": int(prefs.get("overlayOpacity", 92)),
-        "overlayPassiveHud": bool(prefs.get("overlayPassiveHud", True)),
+        "overlayPassiveHud": passive_hud,
         "overlayHotkey": str(prefs.get("overlayHotkey", "F9") or "F9"),
-        "overlayGamepadCombo": str(prefs.get("overlayGamepadCombo", "lb_back") or "lb_back"),
+        "overlayGamepadCombo": str(prefs.get("overlayGamepadCombo", "LB+Back") or "LB+Back"),
+        "minimapHotkey": str(prefs.get("minimapHotkey", "F10") or "F10"),
+        "minimapGamepadCombo": str(prefs.get("minimapGamepadCombo", "LB+DPadUp") or "LB+DPadUp"),
+        "statusHotkey": str(prefs.get("statusHotkey", "F8") or "F8"),
+        "statusGamepadCombo": str(prefs.get("statusGamepadCombo", "LB+DPadDown") or "LB+DPadDown"),
+        "sidePanelHotkey": str(prefs.get("sidePanelHotkey", "F7") or "F7"),
+        "sidePanelGamepadCombo": str(prefs.get("sidePanelGamepadCombo", "LB+DPadRight") or "LB+DPadRight"),
     }
     if mon:
         cfg["monX"] = int(mon.get("x", 0))

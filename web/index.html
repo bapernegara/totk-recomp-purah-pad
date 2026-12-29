@@ -5,10 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Purah Pad — Tears of the Kingdom</title>
   <link rel="icon" href="/purah.ico" type="image/x-icon" />
-  <link rel="stylesheet" href="/style.css?v=7" />
+  <link rel="stylesheet" href="/style.css?v=11" />
 </head>
 <body>
-  <!-- Overlay de extração inicial do RomFS -->
+  <div id="purah-shell" class="purah-shell">
+    <!-- Overlay de extração inicial do RomFS -->
   <div id="setup-overlay" class="overlay hidden">
     <div class="setup-card">
       <div class="purah-crest">
@@ -61,6 +62,7 @@
         <span id="hud-buff" class="hud-chip buff" style="display:none"></span>
         <span id="hud-coords" class="hud-chip coords" title="Link's Position (X, Z, Y)" data-i18n-title="hud.coordsTitle">X: — Z: —</span>
       </div>
+      <button id="btn-edit-overlay" class="icon-btn overlay-only-btn" title="Customize Overlay Layout" data-i18n-title="hud.editOverlayTitle">✥</button>
       <button id="btn-settings" class="icon-btn" title="Info, Language &amp; Cache" data-i18n-title="hud.settingsTitle">⚙</button>
       <div id="native-win-controls" class="native-win-controls hidden">
         <button id="btn-win-overlay" class="win-ctrl-btn win-overlay-btn" title="Toggle Overlay Mode" data-i18n-title="win.overlayTitle">⧉</button>
@@ -245,6 +247,51 @@
       </div>
     </section>
   </main>
+  <div class="widget-resize-handle panel-resize-handle hidden" data-resize="panel" title="Resize panel"></div>
+  </div> <!-- /#purah-shell -->
+
+  <!-- Camada HUD independente do Overlay (sempre fora do menu/abas principais) -->
+  <div id="overlay-hud-layer" class="overlay-hud-layer" aria-hidden="true">
+    <div id="hud-minimap-card" class="hud-widget hud-minimap-card hidden" data-widget="minimap">
+      <div class="widget-edit-badge"><span data-i18n="hud.minimapName">Mini-Map</span><button type="button" class="widget-eye" data-toggle-widget="minimap">👁</button></div>
+      <canvas id="hud-minimap-canvas"></canvas>
+      <div id="hud-minimap-meta" class="hud-minimap-meta">X: 0 · Z: 0</div>
+      <div class="widget-resize-handle" data-resize="minimap"></div>
+    </div>
+
+    <div id="hud-status-card" class="hud-widget hud-status-card hidden" data-widget="status">
+      <div class="widget-edit-badge"><span data-i18n="hud.statusName">Coords &amp; Radar</span><button type="button" class="widget-eye" data-toggle-widget="status">👁</button></div>
+      <div id="hud-status-body" class="hud-status-body"></div>
+      <div class="widget-resize-handle" data-resize="status"></div>
+    </div>
+
+    <div id="overlay-startup-toast" class="hud-widget overlay-startup-toast hidden" data-widget="toast">
+      <div class="widget-edit-badge"><span data-i18n="hud.toastName">Startup Tip</span><button type="button" class="widget-eye" data-toggle-widget="toast">👁</button></div>
+      <div id="overlay-startup-toast-text" class="startup-toast-text"></div>
+      <div class="widget-resize-handle" data-resize="toast"></div>
+    </div>
+  </div>
+
+  <!-- Barra do Editor de Overlay (Mouse/Touch Drag + Controle) -->
+  <div id="overlay-edit-toolbar" class="overlay-edit-toolbar hidden">
+    <span class="oe-title" data-i18n="oe.title">Overlay Editor</span>
+    <div class="oe-group">
+      <button type="button" class="oe-btn" data-oe-preset="fullscreen" data-i18n="settings.ovFullscreen">Fullscreen</button>
+      <button type="button" class="oe-btn" data-oe-preset="side_right" data-i18n="settings.ovSideRight">Right Panel</button>
+      <button type="button" class="oe-btn" data-oe-preset="side_left" data-i18n="settings.ovSideLeft">Left Panel</button>
+      <button type="button" class="oe-btn" data-oe-preset="custom" data-i18n="settings.ovCustom">Free</button>
+    </div>
+    <div class="oe-group">
+      <button type="button" class="oe-btn" id="oe-tog-minimap" data-i18n="oe.minimap">Mini-Map</button>
+      <button type="button" class="oe-btn" id="oe-tog-mm-rotate" data-i18n="oe.mmRotate">🧭 Rotate</button>
+      <button type="button" class="oe-btn" id="oe-mm-zoom-out" title="Mini-Map Zoom Out">🔍−</button>
+      <button type="button" class="oe-btn" id="oe-mm-zoom-in" title="Mini-Map Zoom In">🔍+</button>
+      <button type="button" class="oe-btn" id="oe-tog-status" data-i18n="oe.status">Coords HUD</button>
+      <button type="button" class="oe-btn" id="oe-reset" data-i18n="oe.reset">Reset</button>
+      <button type="button" class="oe-btn oe-done" id="oe-done" data-i18n="oe.done">✓ Save</button>
+    </div>
+    <div class="oe-hint" data-i18n="oe.hint">Drag widgets to move · Corner handle to resize ALL widgets · Scroll Mini-Map to zoom · Gamepad: LB/RB select · A grab · L-Stick move · R-Stick/LT/RT resize · X toggle · B save</div>
+  </div>
 
   <!-- Barra de prompts do controle (Gamepad) -->
   <div id="gamepad-bar" class="gamepad-bar hidden" aria-hidden="true"></div>
@@ -292,6 +339,7 @@
         <div class="form-group" style="margin-top:8px">
           <label for="sel-display-mode" data-i18n="settings.displayModeLabel">Display Mode</label>
           <select id="sel-display-mode" class="form-control">
+            <option value="auto" data-i18n="settings.modeAuto">Auto (2 Screens: Fullscreen Window · 1 Screen: Overlay)</option>
             <option value="window" data-i18n="settings.modeWindow">Dedicated Window (Monitor 2 / Multi-Screen)</option>
             <option value="overlay" data-i18n="settings.modeOverlay">Single-Screen Overlay (Over Game)</option>
           </select>
@@ -305,27 +353,9 @@
             <label for="sel-overlay-layout" data-i18n="settings.ovLayoutLabel">Overlay Layout</label>
             <select id="sel-overlay-layout" class="form-control">
               <option value="fullscreen" data-i18n="settings.ovFullscreen">Fullscreen Translucent</option>
-              <option value="hud_corner" data-i18n="settings.ovHudCorner">Corner Mini-Map HUD</option>
-              <option value="side_panel" data-i18n="settings.ovSidePanel">Side Panel</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label for="sel-overlay-corner" data-i18n="settings.ovCornerLabel">HUD Corner / Side</label>
-            <select id="sel-overlay-corner" class="form-control">
-              <option value="top-right" data-i18n="settings.cornerTR">Top Right</option>
-              <option value="top-left" data-i18n="settings.cornerTL">Top Left</option>
-              <option value="bottom-right" data-i18n="settings.cornerBR">Bottom Right</option>
-              <option value="bottom-left" data-i18n="settings.cornerBL">Bottom Left</option>
-            </select>
-          </div>
-        </div>
-        <div class="settings-grid-2" style="margin-top:8px">
-          <div class="form-group">
-            <label for="sel-overlay-size" data-i18n="settings.ovSizeLabel">HUD Size</label>
-            <select id="sel-overlay-size" class="form-control">
-              <option value="small" data-i18n="settings.sizeSmall">Small</option>
-              <option value="medium" data-i18n="settings.sizeMedium">Medium</option>
-              <option value="large" data-i18n="settings.sizeLarge">Large</option>
+              <option value="side_right" data-i18n="settings.ovSideRight">Right Side Panel</option>
+              <option value="side_left" data-i18n="settings.ovSideLeft">Left Side Panel</option>
+              <option value="custom" data-i18n="settings.ovCustom">Custom Free Position</option>
             </select>
           </div>
           <div class="form-group">
@@ -333,25 +363,74 @@
             <input type="range" id="rng-overlay-opacity" class="assist-slider" min="30" max="100" step="2" value="92" style="margin-top:8px" />
           </div>
         </div>
-        <div class="settings-grid-2" style="margin-top:8px">
-          <div class="form-group">
-            <label data-i18n="settings.ovHotkeyLabel">Keyboard Toggle Shortcut</label>
-            <button type="button" id="btn-record-hotkey" class="form-control hotkey-btn">F9</button>
+        <div class="settings-shortcuts-block" style="margin-top:10px">
+          <div class="shortcuts-header">
+            <span data-i18n="settings.scAction">Action</span>
+            <span data-i18n="settings.scKeyboard">Keyboard</span>
+            <span data-i18n="settings.scController">Controller Combo</span>
           </div>
-          <div class="form-group">
-            <label for="sel-overlay-gp" data-i18n="settings.ovGpComboLabel">Controller Toggle Combo</label>
-            <select id="sel-overlay-gp" class="form-control">
-              <option value="lb_back">LB + Back / View</option>
-              <option value="l3_r3">L3 + R3</option>
-              <option value="lb_rb_back">LB + RB + Back</option>
-              <option value="back_start">Back + Start</option>
-              <option value="none" data-i18n="settings.gpNone">Disabled</option>
-            </select>
+          <div class="shortcut-row">
+            <span class="sc-label" data-i18n="settings.scOverlay">Main Overlay</span>
+            <div class="sc-cell">
+              <button type="button" id="btn-record-hotkey" class="form-control hotkey-btn">F9</button>
+              <button type="button" id="btn-clear-hk-overlay" class="sc-clear" title="Disable">✕</button>
+            </div>
+            <div class="sc-cell">
+              <button type="button" id="btn-record-gp-overlay" class="form-control hotkey-btn">LB+Back</button>
+              <button type="button" id="btn-clear-gp-overlay" class="sc-clear" title="Disable">✕</button>
+            </div>
+          </div>
+          <div class="shortcut-row">
+            <span class="sc-label" data-i18n="settings.scMinimap">Mini-Map HUD</span>
+            <div class="sc-cell">
+              <button type="button" id="btn-record-hk-minimap" class="form-control hotkey-btn">F10</button>
+              <button type="button" id="btn-clear-hk-minimap" class="sc-clear" title="Disable">✕</button>
+            </div>
+            <div class="sc-cell">
+              <button type="button" id="btn-record-gp-minimap" class="form-control hotkey-btn">LB+DPadUp</button>
+              <button type="button" id="btn-clear-gp-minimap" class="sc-clear" title="Disable">✕</button>
+            </div>
+          </div>
+          <div class="shortcut-row">
+            <span class="sc-label" data-i18n="settings.scStatus">Coords &amp; Radar</span>
+            <div class="sc-cell">
+              <button type="button" id="btn-record-hk-status" class="form-control hotkey-btn">F8</button>
+              <button type="button" id="btn-clear-hk-status" class="sc-clear" title="Disable">✕</button>
+            </div>
+            <div class="sc-cell">
+              <button type="button" id="btn-record-gp-status" class="form-control hotkey-btn">LB+DPadDown</button>
+              <button type="button" id="btn-clear-gp-status" class="sc-clear" title="Disable">✕</button>
+            </div>
+          </div>
+          <div class="shortcut-row">
+            <span class="sc-label" data-i18n="settings.scSidePanel">Side Panel</span>
+            <div class="sc-cell">
+              <button type="button" id="btn-record-hk-sidepanel" class="form-control hotkey-btn">F7</button>
+              <button type="button" id="btn-clear-hk-sidepanel" class="sc-clear" title="Disable">✕</button>
+            </div>
+            <div class="sc-cell">
+              <button type="button" id="btn-record-gp-sidepanel" class="form-control hotkey-btn">LB+DPadRight</button>
+              <button type="button" id="btn-clear-gp-sidepanel" class="sc-clear" title="Disable">✕</button>
+            </div>
+          </div>
+        </div>
+        <div class="mm-zoom-row" style="margin-top:10px">
+          <label for="rng-minimap-zoom"><span data-i18n="settings.mmZoomLabel">Mini-Map Zoom</span>: <strong id="val-minimap-zoom">100%</strong></label>
+          <div class="mm-zoom-controls">
+            <button type="button" id="btn-mm-zoom-out" class="oe-btn" title="Zoom Out">−</button>
+            <input type="range" id="rng-minimap-zoom" class="assist-slider" min="0.12" max="1.20" step="0.02" value="0.34" />
+            <button type="button" id="btn-mm-zoom-in" class="oe-btn" title="Zoom In">+</button>
           </div>
         </div>
         <div class="settings-checks">
-          <label class="mini-check"><input type="checkbox" id="chk-overlay-passive" checked /> <span data-i18n="settings.ovPassiveLabel">Show click-through mini-map HUD when overlay is closed</span></label>
+          <label class="mini-check"><input type="checkbox" id="chk-minimap-rotate" /> <span data-i18n="settings.mmRotateLabel">Rotate Mini-Map with Link's heading (Heading-Up)</span></label>
+          <label class="mini-check"><input type="checkbox" id="chk-hud-minimap" checked /> <span data-i18n="settings.hudMinimapLabel">Show Mini-Map HUD when overlay is closed</span></label>
+          <label class="mini-check"><input type="checkbox" id="chk-hud-status" checked /> <span data-i18n="settings.hudStatusLabel">Show Coords &amp; Radar HUD when overlay is closed</span></label>
+          <label class="mini-check"><input type="checkbox" id="chk-hud-toast" checked /> <span data-i18n="settings.hudToastLabel">Show startup shortcut notification (single screen)</span></label>
           <label class="mini-check"><input type="checkbox" id="chk-gp-prompts" checked /> <span data-i18n="settings.gpPromptsLabel">Show controller button prompts</span></label>
+        </div>
+        <div style="margin-top:10px">
+          <button type="button" id="btn-edit-overlay-settings" class="btn btn-gold" style="width:100%" data-i18n="settings.editOverlayBtn">✥ Customize Overlay Layout (Drag / Gamepad)</button>
         </div>
       </div>
 
@@ -373,9 +452,9 @@
     </div>
   </div>
 
-  <script src="/i18n.js?v=7"></script>
-  <script src="/map.js?v=7"></script>
-  <script src="/gamepad.js?v=7"></script>
-  <script src="/app.js?v=7"></script>
+  <script src="/i18n.js?v=11"></script>
+  <script src="/map.js?v=11"></script>
+  <script src="/gamepad.js?v=11"></script>
+  <script src="/app.js?v=11"></script>
 </body>
 </html>

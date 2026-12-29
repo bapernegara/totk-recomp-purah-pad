@@ -968,14 +968,52 @@ body.native-window #top-bar {
 .win-ctrl-btn.win-overlay-btn:hover { border-color: var(--gold); color: var(--gold); background: var(--gold-dim); }
 .win-ctrl-btn.win-close-btn:hover { border-color: var(--danger); color: #fff; background: var(--danger); }
 
-/* Modo Overlay Translúcido (Single-Screen) */
-body.mode-overlay {
-  background: rgba(9, 15, 20, var(--overlay-alpha));
-  border: 1.5px solid rgba(229, 195, 101, 0.6);
-  border-radius: 12px;
-  box-shadow: inset 0 0 28px rgba(55, 224, 194, 0.08);
+/* Modo Overlay Translúcido (Single-Screen — sempre ancorado na área do jogo) */
+.purah-shell {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  position: relative;
 }
-body.mode-overlay #app-main,
+.overlay-only-btn { display: none; }
+body.mode-overlay .overlay-only-btn { display: inline-flex; }
+
+body.mode-overlay,
+body.mode-overlay html {
+  background: #0b1116 !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+html:has(body.mode-overlay) {
+  background: #0b1116 !important;
+}
+
+body.mode-overlay .purah-shell {
+  position: fixed;
+  background: #0c151c;
+  border: 1.5px solid rgba(229, 195, 101, 0.72);
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: none;
+}
+body.mode-overlay .purah-shell.ov-fullscreen {
+  left: 3%; top: 3%; width: 94%; height: 92%;
+}
+body.mode-overlay .purah-shell.ov-side_right {
+  top: 14px; right: 14px; bottom: 14px; left: auto;
+  width: min(520px, 44vw); height: auto;
+}
+body.mode-overlay .purah-shell.ov-side_left {
+  top: 14px; left: 14px; bottom: 14px; right: auto;
+  width: min(520px, 44vw); height: auto;
+}
+body.mode-overlay #app-main {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
 body.mode-overlay .tab-view,
 body.mode-overlay .map-stage {
   background: transparent;
@@ -988,31 +1026,289 @@ body.mode-overlay .modal-card {
   backdrop-filter: blur(10px);
 }
 
-/* HUD Mini-Mapa Passivo (Click-Through no canto) */
-body.overlay-hud-passive {
-  border-radius: 14px;
-  border: 2px solid rgba(229, 195, 101, 0.72);
-  box-shadow: 0 0 18px rgba(55, 224, 194, 0.22);
+/* Compact layout inside Side Panel or narrow Custom floating panel */
+.purah-shell.shell-compact #top-bar {
+  height: auto;
+  min-height: 48px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  gap: 6px 8px;
 }
-body.overlay-hud-passive #top-bar,
-body.overlay-hud-passive #map-sidebar,
-body.overlay-hud-passive .map-toolbar,
-body.overlay-hud-passive #map-detail,
-body.overlay-hud-passive #map-nearby,
-body.overlay-hud-passive #wiki-filter-banner,
-body.overlay-hud-passive #gamepad-bar,
-body.overlay-hud-passive #sidebar-backdrop {
+.purah-shell.shell-compact #top-bar::after { display: none; }
+.purah-shell.shell-compact .brand { min-width: auto; gap: 6px; }
+.purah-shell.shell-compact .hud-hearts { display: none; }
+.purah-shell.shell-compact .hud-chip.coords { min-width: auto; font-size: 11px; }
+.purah-shell.shell-compact .main-tabs {
+  order: 3;
+  width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.purah-shell.shell-compact .main-tabs::-webkit-scrollbar { display: none; }
+.purah-shell.shell-compact .tab-btn { padding: 6px 10px; font-size: 12px; flex: 1 0 auto; white-space: nowrap; }
+.purah-shell.shell-compact .map-sidebar {
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: min(290px, 84%);
+  z-index: 30;
+  box-shadow: 6px 0 24px rgba(0, 0, 0, 0.65);
+  transition: transform 0.2s ease;
+}
+.purah-shell.shell-compact .map-sidebar.collapsed {
+  width: min(290px, 84%);
+  transform: translateX(-105%);
+  pointer-events: none;
+}
+.purah-shell.shell-compact .map-detail,
+.purah-shell.shell-compact .nearby-drawer {
+  left: 8px; right: 8px; top: auto; bottom: 8px;
+  width: auto; max-height: 52%;
+  border-radius: 12px;
+}
+.purah-shell.shell-compact .inv-body,
+.purah-shell.shell-compact .quests-body,
+.purah-shell.shell-compact .archives-body,
+.purah-shell.shell-compact .wiki-body { flex-direction: column; }
+.purah-shell.shell-compact .detail-panel {
+  width: 100%; max-height: 44%; border-left: none; border-top: 1px solid var(--border);
+}
+
+/* Modo Passivo (overlay fechado): esconde TODO menu/modal e mostra apenas HUD independente */
+body.overlay-passive #purah-shell,
+body.overlay-passive #settings-modal,
+body.overlay-passive #photo-lightbox,
+body.overlay-passive #setup-overlay,
+body.overlay-passive #gamepad-bar,
+body.overlay-passive #overlay-edit-toolbar {
   display: none !important;
 }
-body.overlay-hud-passive #app-main { height: 100vh; }
-body.overlay-hud-passive .map-statusbar {
-  left: 8px; right: 8px; bottom: 8px;
-  justify-content: center;
-  font-size: 11px;
-  padding: 3px 8px;
-  background: rgba(9, 15, 20, 0.8);
-  border-color: rgba(229, 195, 101, 0.45);
+
+/* Camada HUD independente do Overlay */
+.overlay-hud-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 40;
 }
+.hud-widget {
+  position: fixed;
+  pointer-events: none;
+  user-select: none;
+}
+.widget-edit-badge,
+.widget-resize-handle {
+  display: none;
+}
+
+.hud-minimap-card {
+  border-radius: 12px;
+  overflow: hidden;
+  border: 2px solid rgba(229, 195, 101, 0.72);
+  background: rgba(9, 15, 20, 0.92);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.52), 0 0 14px rgba(55, 224, 194, 0.16);
+}
+#hud-minimap-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.hud-minimap-meta {
+  position: absolute;
+  left: 6px; right: 6px; bottom: 5px;
+  text-align: center;
+  font-size: 10px;
+  font-family: Consolas, monospace;
+  font-weight: 700;
+  color: var(--teal);
+  background: rgba(8, 13, 18, 0.78);
+  border: 1px solid rgba(229, 195, 101, 0.35);
+  border-radius: 6px;
+  padding: 2px 6px;
+}
+
+.hud-status-card {
+  --widget-scale: 1;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: rgba(10, 17, 22, 0.94);
+  border: 1.5px solid rgba(229, 195, 101, 0.68);
+  border-radius: 11px;
+  padding: calc(7px * var(--widget-scale)) calc(11px * var(--widget-scale));
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  font-size: calc(11px * var(--widget-scale));
+  font-weight: 600;
+  color: var(--text);
+  min-width: 140px;
+  min-height: 54px;
+}
+.hud-status-body {
+  display: flex;
+  flex-direction: column;
+  gap: calc(5px * var(--widget-scale));
+  height: 100%;
+  overflow: hidden;
+}
+.hud-vitals-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  white-space: nowrap;
+}
+.hud-vitals-row .st-hearts { color: #ff6b72; font-weight: 700; }
+.hud-vitals-row .st-rupees { color: #67f09a; font-weight: 700; }
+.hud-vitals-row .st-coords { font-family: Consolas, monospace; color: var(--teal); }
+.hud-vitals-row .st-layer { color: var(--gold); }
+.hud-radar-list {
+  display: flex;
+  flex-direction: column;
+  gap: calc(3px * var(--widget-scale));
+  padding-top: calc(4px * var(--widget-scale));
+  border-top: 1px solid rgba(55, 224, 194, 0.22);
+}
+.hud-radar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: calc(10.5px * var(--widget-scale));
+}
+.hud-radar-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+.hud-radar-dist {
+  font-family: Consolas, monospace;
+  font-weight: 700;
+  color: var(--gold);
+  white-space: nowrap;
+}
+
+.overlay-startup-toast {
+  --widget-scale: 1;
+  box-sizing: border-box;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(180deg, rgba(20, 32, 41, 0.95) 0%, rgba(10, 17, 22, 0.95) 100%);
+  border: 1.5px solid rgba(229, 195, 101, 0.78);
+  border-radius: 18px;
+  padding: calc(8px * var(--widget-scale)) calc(14px * var(--widget-scale));
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6), 0 0 18px rgba(55, 224, 194, 0.25);
+  color: var(--text);
+  font-size: calc(12.5px * var(--widget-scale));
+  font-weight: 600;
+  text-align: center;
+  min-width: 180px;
+  min-height: 36px;
+}
+.startup-toast-text strong, .startup-toast-text kbd {
+  color: var(--teal);
+  font-family: Consolas, monospace;
+}
+
+/* Editor visual de layout do Overlay (Arrastar + Redimensionar + Controle) */
+body.overlay-editing {
+  background-image:
+    linear-gradient(rgba(55, 224, 194, 0.09) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(55, 224, 194, 0.09) 1px, transparent 1px) !important;
+  background-size: 40px 40px !important;
+  background-color: rgb(8, 14, 20) !important;
+}
+body.overlay-editing .hud-widget,
+body.overlay-editing #purah-shell {
+  pointer-events: auto !important;
+  cursor: grab;
+  outline: 2px dashed rgba(229, 195, 101, 0.7);
+  outline-offset: 2px;
+}
+body.overlay-editing .hud-widget.widget-hidden-preview {
+  opacity: 0.35;
+}
+body.overlay-editing .widget-selected {
+  outline: 3px solid var(--gold) !important;
+  box-shadow: 0 0 0 4px rgba(55, 224, 194, 0.25), 0 0 22px rgba(229, 195, 101, 0.5) !important;
+}
+body.overlay-editing .widget-grabbed {
+  outline: 3px solid var(--teal) !important;
+  box-shadow: 0 0 26px rgba(55, 224, 194, 0.7) !important;
+  cursor: grabbing !important;
+}
+body.overlay-editing .widget-edit-badge {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  position: absolute;
+  top: 4px; left: 4px; right: 4px;
+  z-index: 10;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(11, 17, 22, 0.9);
+  border: 1px solid rgba(229, 195, 101, 0.65);
+  color: var(--gold);
+  font-size: 10px;
+  font-weight: 700;
+  pointer-events: auto;
+}
+.widget-eye {
+  background: transparent;
+  border: none;
+  color: var(--text);
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 12px;
+}
+body.overlay-editing .widget-resize-handle {
+  display: block;
+  position: absolute;
+  right: 2px; bottom: 2px;
+  width: 18px; height: 18px;
+  background: linear-gradient(135deg, transparent 45%, var(--gold) 45%, var(--gold) 65%, transparent 65%, transparent 80%, var(--teal) 80%);
+  cursor: nwse-resize;
+  z-index: 12;
+  border-radius: 2px;
+  pointer-events: auto;
+}
+body.overlay-editing .panel-resize-handle { right: 4px; bottom: 4px; width: 22px; height: 22px; }
+
+.overlay-edit-toolbar {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 95;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 12px;
+  max-width: 96vw;
+  padding: 10px 14px;
+  background: rgba(10, 17, 22, 0.96);
+  border: 1.5px solid var(--gold);
+  border-radius: 14px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
+}
+.oe-title { color: var(--gold); font-weight: 700; font-size: 13px; letter-spacing: 0.6px; }
+.oe-group { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.oe-btn {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-hi);
+  color: var(--text);
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.oe-btn.active { border-color: var(--teal); color: var(--teal); background: var(--teal-dim); }
+.oe-btn.oe-done { border-color: var(--gold); color: #0b1116; background: var(--gold); }
+.oe-hint { width: 100%; text-align: center; font-size: 11px; color: var(--muted); }
 
 /* Touch support on map canvas */
 #map-canvas {
@@ -1065,15 +1361,91 @@ body.overlay-hud-passive .map-statusbar {
   text-align: center;
   font-family: Consolas, monospace;
   font-weight: 700;
-  letter-spacing: 0.6px;
+  letter-spacing: 0.4px;
   color: var(--teal);
   cursor: pointer;
+  font-size: 11.5px;
+  padding: 5px 8px;
 }
 .hotkey-btn.recording {
   border-color: var(--gold);
   color: var(--gold);
   background: var(--gold-dim);
   animation: gpPulse 1s ease-in-out infinite;
+}
+.settings-shortcuts-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.shortcuts-header,
+.shortcut-row {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr 1.25fr;
+  gap: 8px;
+  align-items: center;
+}
+.shortcuts-header {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+  color: var(--muted);
+  padding-bottom: 2px;
+  border-bottom: 1px solid rgba(229, 195, 101, 0.18);
+}
+.sc-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.sc-cell {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.sc-cell .hotkey-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sc-clear {
+  flex: 0 0 auto;
+  background: rgba(255, 107, 114, 0.12);
+  border: 1px solid rgba(255, 107, 114, 0.35);
+  color: #ff8e94;
+  border-radius: 6px;
+  padding: 4px 6px;
+  font-size: 10px;
+  cursor: pointer;
+  line-height: 1.2;
+}
+.sc-clear:hover {
+  background: rgba(255, 107, 114, 0.28);
+}
+.mm-zoom-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.mm-zoom-row label {
+  font-size: 12px;
+  color: var(--muted);
+}
+.mm-zoom-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mm-zoom-controls .assist-slider {
+  flex: 1 1 auto;
+  margin: 0;
+}
+@media (max-width: 640px) {
+  .shortcuts-header { display: none; }
+  .shortcut-row { grid-template-columns: 1fr; gap: 4px; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
 }
 
 /* Gamepad focus ring & prompt strip */

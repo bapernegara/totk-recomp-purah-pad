@@ -42,6 +42,17 @@ O mod já inclui o **runtime oficial do Python 3.12 embutido de forma 100% stand
 - **Mobile / Tablet Access (`--lan`)**: While `totk.exe` is running, open `PurahPad\Iniciar Purah Pad.bat` to bring back the window (or run `PurahPad\Iniciar Purah Pad.bat --lan` with local Python installed for Wi-Fi access).
 - **Full Technical & Adaptation Docs**: See [ARCHITECTURE_BLUEPRINT.md](ARCHITECTURE_BLUEPRINT.md) for a complete record of every feature, module, and blueprint for adapting this architecture to other open-world PC games.
 
+### Public Beta (`v2.0.0-beta.2`) — Native Window, Fullscreen Overlay, Gamepad Split & Heading-Up Mini-Map
+> **`v1.2.3` remains the recommended Stable release.** Download `v2.0.0-beta.2` from **Pre-releases** (GitHub) or **Optional Files** (Nexus Mods) to test:
+- **Native Frameless TotK Window (`purah_host.dll` + WebView2)** with custom Purah Eye taskbar icon (`purah.ico`) and automatic 1/2-screen detection (`>=2` monitors → borderless fullscreen on the other monitor; `1` monitor → overlay starting closed with a shortcut tip toast).
+- **Fullscreen Vulkan & Zero-Darkening HUD**: OS-level `SetWindowRgn` clipping + `DisallowDirectFlip` + Alt+Tab auto-hide guard so passive widgets never darken the game or leak onto other apps.
+- **In-Process `SDL3.dll` Controller Isolation**: Mutes controller input in `totk.exe` while Purah Pad is active.
+- **Dedicated Stick Split & `R3` Pins**: **Left Stick / D-Pad** navigate menus only; **Right Stick** pans the map even while a menu control is focused; **`R3`** places a Pin / Stamp / Note at the crosshair; **`LT`/`RT`** zoom smoothly.
+- **Resizable All Widgets in Overlay Edit Mode**: Drag and resize **all 4 widgets** (Main Panel, Mini-Map, Coords & Radar HUD, Startup Tip) with mouse, touch, or controller (`LB/RB` select · `A` grab · `L-Stick` move · `R-Stick/LT/RT` resize).
+- **Mini-Map Rotation (Heading-Up) & Zoom Controls**: Full-detail Mini-Map with toggleable Heading-Up rotation (upright icons + orbiting `N` compass badge) and adjustable zoom slider/`−`/`+`/scroll wheel.
+- **Per-Widget Keyboard & Controller Shortcuts**: Record custom keyboard keys **and** controller button combos (with clear/disable buttons) independently for **Main Overlay** (`F9` / `LB+Back`), **Mini-Map HUD** (`F10` / `LB+DPadUp`), **Coords & Radar HUD** (`F8` / `LB+DPadDown`), and **Side Panel** (`F7` / `LB+DPadRight`).
+- **Smooth High-FPS Tracking & Handheld Touch**: `30` / `60` / `Unlocked` FPS Link interpolation, slide-over sidebar, bottom-sheet drawers, pinch-to-zoom, and 480ms long-press markers.
+
 ---
 
 ## Installation / Instalação
