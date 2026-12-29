@@ -76,11 +76,25 @@
     wikiFilter: null,
     archiveSelected: null,
     staticLoaded: false,
+    liveFps: 60,
+    uiScale: "auto",
+    displayMode: "window",
+    overlayLayout: "fullscreen",
+    overlayCorner: "top-right",
+    overlaySize: "medium",
+    overlayOpacity: 92,
+    overlayPassiveHud: true,
+    overlayHotkey: "F9",
+    overlayGamepadCombo: "lb_back",
+    gamepadPrompts: true,
+    overlayOpen: false,
+    lastHudAt: 0,
   };
 
   let prefsSaveTimer = null;
   let prefsDirty = false;
   let viewSaveTimer = null;
+  let gpCtrl = null;
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) =>
@@ -144,6 +158,17 @@
       wikiCat: state.wikiCat,
       wikiShopsOnly: state.wikiShopsOnly,
       wikiAllRanks: state.wikiAllRanks,
+      liveFps: state.liveFps,
+      uiScale: state.uiScale,
+      displayMode: state.displayMode,
+      overlayLayout: state.overlayLayout,
+      overlayCorner: state.overlayCorner,
+      overlaySize: state.overlaySize,
+      overlayOpacity: state.overlayOpacity,
+      overlayPassiveHud: state.overlayPassiveHud,
+      overlayHotkey: state.overlayHotkey,
+      overlayGamepadCombo: state.overlayGamepadCombo,
+      gamepadPrompts: state.gamepadPrompts,
     };
   }
 
@@ -209,8 +234,52 @@
     if (p.wikiCat && WIKI_CATS.includes(p.wikiCat)) state.wikiCat = p.wikiCat;
     if (typeof p.wikiShopsOnly === "boolean") state.wikiShopsOnly = p.wikiShopsOnly;
     if (typeof p.wikiAllRanks === "boolean") state.wikiAllRanks = p.wikiAllRanks;
+    if ([0, 30, 60].includes(Number(p.liveFps)) && p.liveFps !== undefined && p.liveFps !== null) {
+      state.liveFps = Number(p.liveFps);
+      mapCtrl.setLiveFps(state.liveFps);
+    }
+    if (p.uiScale && ["auto", "80", "90", "100", "115", "125"].includes(String(p.uiScale))) {
+      state.uiScale = String(p.uiScale);
+    }
+    if (p.displayMode && ["window", "overlay"].includes(p.displayMode)) state.displayMode = p.displayMode;
+    if (p.overlayLayout && ["fullscreen", "hud_corner", "side_panel"].includes(p.overlayLayout)) state.overlayLayout = p.overlayLayout;
+    if (p.overlayCorner && ["top-right", "top-left", "bottom-right", "bottom-left"].includes(p.overlayCorner)) state.overlayCorner = p.overlayCorner;
+    if (p.overlaySize && ["small", "medium", "large"].includes(p.overlaySize)) state.overlaySize = p.overlaySize;
+    if (typeof p.overlayOpacity === "number" && Number.isFinite(p.overlayOpacity)) {
+      state.overlayOpacity = Math.max(30, Math.min(100, Math.round(p.overlayOpacity)));
+    }
+    if (typeof p.overlayPassiveHud === "boolean") state.overlayPassiveHud = p.overlayPassiveHud;
+    if (typeof p.overlayHotkey === "string" && p.overlayHotkey.trim()) state.overlayHotkey = p.overlayHotkey.trim();
+    if (p.overlayGamepadCombo && ["lb_back", "l3_r3", "lb_rb_back", "back_start", "none"].includes(p.overlayGamepadCombo)) {
+      state.overlayGamepadCombo = p.overlayGamepadCombo;
+    }
+    if (typeof p.gamepadPrompts === "boolean") state.gamepadPrompts = p.gamepadPrompts;
+    applyDisplayPrefsToDOM();
     mapCtrl.dirty = true;
     return true;
+  }
+
+  function applyDisplayPrefsToDOM() {
+    document.documentElement.style.setProperty("--overlay-alpha", String(state.overlayOpacity / 100));
+    const scale = state.uiScale === "auto" ? 1 : Number(state.uiScale) / 100;
+    document.body.style.zoom = scale === 1 ? "" : String(scale);
+    const isNative = Boolean(window.__PURAH_NATIVE__ || new URLSearchParams(location.search).get("native") === "1");
+    document.body.classList.toggle("native-window", isNative);
+    const winCtrls = $("native-win-controls");
+    if (winCtrls) winCtrls.classList.toggle("hidden", !isNative);
+    document.body.classList.toggle("mode-overlay", state.displayMode === "overlay");
+    if (gpCtrl) gpCtrl.setShowPrompts(state.gamepadPrompts);
+    const bd = $("sidebar-backdrop");
+    if (bd) bd.classList.toggle("hidden", state.sidebarCollapsed || window.innerWidth > 860);
+    mapCtrl._resize();
+  }
+
+  function postHostMsg(obj) {
+    if (typeof window.__purahNativePost === "function") {
+      window.__purahNativePost(obj);
+      return true;
+    }
+    return false;
   }
 
   function applyModeUI() {
@@ -2302,7 +2371,11 @@
         const live = JSON.parse(ev.data);
         state.live = live;
         mapCtrl.setData({ live });
-        renderHud(live);
+        const now = performance.now();
+        if (now - state.lastHudAt >= 65 || live.status !== "ready") {
+          state.lastHudAt = now;
+          renderHud(live);
+        }
         if (state.activeTab === "map" && state.nearbyOpen) scheduleNearbyRefresh();
       } catch (_) {}
     };
@@ -2419,9 +2492,19 @@
 
   $("btn-toggle-sidebar").onclick = () => {
     state.sidebarCollapsed = $("map-sidebar").classList.toggle("collapsed");
+    const bd = $("sidebar-backdrop");
+    if (bd) bd.classList.toggle("hidden", state.sidebarCollapsed || window.innerWidth > 860);
     saveAllPrefs();
     mapCtrl._resize();
   };
+  if ($("sidebar-backdrop")) {
+    $("sidebar-backdrop").onclick = () => {
+      state.sidebarCollapsed = true;
+      $("map-sidebar").classList.add("collapsed");
+      $("sidebar-backdrop").classList.add("hidden");
+      saveAllPrefs();
+    };
+  }
   $("btn-recenter").onclick = () => mapCtrl.recenterOnLink();
   $("btn-zoom-in").onclick = () => mapCtrl.zoomCenter(1.3);
   $("btn-zoom-out").onclick = () => mapCtrl.zoomCenter(1 / 1.3);
@@ -2512,11 +2595,208 @@
       <div class="kv-row"><span>${esc(tr("settings.gameDir"))}</span><strong>${esc(st.game_dir)}</strong></div>
       <div class="kv-row"><span>${esc(tr("settings.saveSlot"))}</span><strong>${esc(st.save_slot || tr("settings.saveNone"))}</strong></div>
       <div class="kv-row"><span>${esc(tr("settings.connMode"))}</span><strong>${esc(st.connection_mode)}</strong></div>
+      ${st.game_version ? `<div class="kv-row"><span>Game Version</span><strong>${esc(st.game_version)} (${esc(st.live_layout || "auto")})</strong></div>` : ""}
       ${st.lan_url ? `<div class="kv-row"><span>${esc(tr("settings.lanUrl"))}</span><strong>${esc(st.lan_url)}</strong></div>` : ""}
     `;
+    if ($("sel-live-fps")) $("sel-live-fps").value = String(state.liveFps);
+    if ($("sel-ui-scale")) $("sel-ui-scale").value = String(state.uiScale);
+    if ($("sel-display-mode")) $("sel-display-mode").value = state.displayMode;
+    if ($("sel-overlay-layout")) $("sel-overlay-layout").value = state.overlayLayout;
+    if ($("sel-overlay-corner")) $("sel-overlay-corner").value = state.overlayCorner;
+    if ($("sel-overlay-size")) $("sel-overlay-size").value = state.overlaySize;
+    if ($("rng-overlay-opacity")) $("rng-overlay-opacity").value = String(state.overlayOpacity);
+    if ($("val-overlay-opacity")) $("val-overlay-opacity").textContent = `${state.overlayOpacity}%`;
+    if ($("btn-record-hotkey")) $("btn-record-hotkey").textContent = state.overlayHotkey;
+    if ($("sel-overlay-gp")) $("sel-overlay-gp").value = state.overlayGamepadCombo;
+    if ($("chk-overlay-passive")) $("chk-overlay-passive").checked = state.overlayPassiveHud;
+    if ($("chk-gp-prompts")) $("chk-gp-prompts").checked = state.gamepadPrompts;
     $("settings-modal").classList.remove("hidden");
   };
   $("btn-close-settings").onclick = $("btn-close-settings-2").onclick = () => $("settings-modal").classList.add("hidden");
+
+  // Bindings das novas configurações Beta v2.0
+  const bindPrefSel = (id, key, parseFn) => {
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener("change", () => {
+      state[key] = parseFn ? parseFn(el.value) : el.value;
+      if (key === "liveFps") mapCtrl.setLiveFps(state.liveFps);
+      applyDisplayPrefsToDOM();
+      saveAllPrefs(true);
+    });
+  };
+  bindPrefSel("sel-live-fps", "liveFps", (v) => Number(v));
+  bindPrefSel("sel-ui-scale", "uiScale");
+  bindPrefSel("sel-display-mode", "displayMode");
+  bindPrefSel("sel-overlay-layout", "overlayLayout");
+  bindPrefSel("sel-overlay-corner", "overlayCorner");
+  bindPrefSel("sel-overlay-size", "overlaySize");
+  bindPrefSel("sel-overlay-gp", "overlayGamepadCombo");
+  if ($("rng-overlay-opacity")) {
+    $("rng-overlay-opacity").addEventListener("input", (e) => {
+      state.overlayOpacity = Math.max(30, Math.min(100, Number(e.target.value) || 92));
+      if ($("val-overlay-opacity")) $("val-overlay-opacity").textContent = `${state.overlayOpacity}%`;
+      applyDisplayPrefsToDOM();
+      saveAllPrefs(false);
+    });
+  }
+  if ($("chk-overlay-passive")) {
+    $("chk-overlay-passive").addEventListener("change", (e) => {
+      state.overlayPassiveHud = e.target.checked;
+      saveAllPrefs(true);
+    });
+  }
+  if ($("chk-gp-prompts")) {
+    $("chk-gp-prompts").addEventListener("change", (e) => {
+      state.gamepadPrompts = e.target.checked;
+      if (gpCtrl) gpCtrl.setShowPrompts(state.gamepadPrompts);
+      saveAllPrefs(true);
+    });
+  }
+  if ($("btn-record-hotkey")) {
+    let recordingHk = false;
+    const btnHk = $("btn-record-hotkey");
+    btnHk.onclick = () => {
+      if (recordingHk) return;
+      recordingHk = true;
+      btnHk.classList.add("recording");
+      btnHk.textContent = tr("settings.ovHotkeyRecord");
+      const onKey = (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (ev.key === "Escape") {
+          cleanup();
+          return;
+        }
+        if (["Control", "Alt", "Shift", "Meta"].includes(ev.key)) return;
+        const parts = [];
+        if (ev.ctrlKey) parts.push("Ctrl");
+        if (ev.altKey) parts.push("Alt");
+        if (ev.shiftKey) parts.push("Shift");
+        let k = ev.key;
+        if (k === " ") k = "Space";
+        else if (k === "`") k = "~";
+        else if (k.length === 1) k = k.toUpperCase();
+        parts.push(k);
+        state.overlayHotkey = parts.join("+");
+        cleanup();
+        saveAllPrefs(true);
+      };
+      const cleanup = () => {
+        recordingHk = false;
+        btnHk.classList.remove("recording");
+        btnHk.textContent = state.overlayHotkey;
+        window.removeEventListener("keydown", onKey, true);
+      };
+      window.addEventListener("keydown", onKey, true);
+    };
+  }
+  if ($("btn-toggle-overlay-now")) {
+    $("btn-toggle-overlay-now").onclick = () => {
+      if (!postHostMsg({ type: "toggle_overlay" })) {
+        apiJson("/api/host/action", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "toggle_overlay" }),
+        }).catch(() => {});
+      }
+    };
+  }
+
+  // Controles da janela nativa sem moldura
+  const topBar = $("top-bar");
+  if (topBar) {
+    topBar.addEventListener("mousedown", (e) => {
+      if (e.button !== 0 || !window.__PURAH_NATIVE__) return;
+      if (e.target.closest("button, input, select, nav, .hud-chip")) return;
+      postHostMsg({ type: "drag" });
+    });
+    topBar.addEventListener("dblclick", (e) => {
+      if (!window.__PURAH_NATIVE__) return;
+      if (e.target.closest("button, input, select, nav")) return;
+      postHostMsg({ type: "maximize" });
+    });
+  }
+  if ($("btn-win-overlay")) $("btn-win-overlay").onclick = () => postHostMsg({ type: "toggle_overlay" });
+  if ($("btn-win-min")) $("btn-win-min").onclick = () => postHostMsg({ type: "minimize" });
+  if ($("btn-win-max")) $("btn-win-max").onclick = () => postHostMsg({ type: "maximize" });
+  if ($("btn-win-close")) $("btn-win-close").onclick = () => postHostMsg({ type: "close" });
+
+  // Eventos vindos do host nativo WebView2 (overlay toggle / HUD passivo)
+  window.__purahHostEvent = (ev) => {
+    if (!ev || ev.type !== "host_state") return;
+    state.displayMode = ev.displayMode || state.displayMode;
+    state.overlayOpen = Boolean(ev.overlayOpen);
+    document.body.classList.toggle("mode-overlay", ev.displayMode === "overlay");
+    document.body.classList.toggle("overlay-hud-passive", Boolean(ev.passiveHud));
+    document.body.classList.toggle("overlay-side", ev.displayMode === "overlay" && ev.overlayLayout === "side_panel");
+    if (typeof ev.overlayOpacity === "number") {
+      document.documentElement.style.setProperty("--overlay-alpha", String(ev.overlayOpacity / 100));
+    }
+    if (ev.passiveHud) {
+      mapCtrl.followLink = true;
+      mapCtrl.autoLayer = true;
+      mapCtrl.recenterOnLink();
+    }
+    mapCtrl._resize();
+    if (gpCtrl) gpCtrl._updatePromptBar();
+  };
+
+  // Controlador Gamepad (navegação completa por controle)
+  gpCtrl = window.PurahGamepad
+    ? new window.PurahGamepad.GamepadController({
+        mapCtrl,
+        getActiveTab: () => state.activeTab,
+        cycleTab: (delta) => {
+          const i = VALID_TABS.indexOf(state.activeTab);
+          const next = VALID_TABS[(i + delta + VALID_TABS.length) % VALID_TABS.length];
+          switchTab(next);
+        },
+        cycleLayer: () => {
+          const layers = ["sky", "surface", "depths"];
+          const i = layers.indexOf(mapCtrl.layer);
+          const next = layers[(i + 1) % layers.length];
+          mapCtrl.autoLayer = false;
+          if ($("chk-autolayer")) $("chk-autolayer").checked = false;
+          mapCtrl.setLayer(next);
+          syncLayerButtons(next);
+          saveAllPrefs();
+        },
+        toggleSettings: (force) => {
+          const modal = $("settings-modal");
+          const open = force === undefined ? modal.classList.contains("hidden") : force;
+          if (open) $("btn-settings").click();
+          else modal.classList.add("hidden");
+        },
+        toggleSidebar: (open) => {
+          state.sidebarCollapsed = !open;
+          $("map-sidebar").classList.toggle("collapsed", state.sidebarCollapsed);
+          mapCtrl._resize();
+        },
+        toggleNearby: (open) => {
+          state.nearbyOpen = Boolean(open);
+          state.nearbyManuallyClosed = !state.nearbyOpen;
+          applyModeUI();
+          if (state.nearbyOpen) {
+            ensureEntitiesLoaded().catch(() => {});
+            renderNearbyPanel();
+          }
+        },
+        onBack: () => {
+          if (state.displayMode === "overlay" && state.overlayOpen) {
+            postHostMsg({ type: "close" });
+          } else if (state.activeTab !== "map") {
+            switchTab("map");
+          }
+        },
+      })
+    : null;
+
+  window.addEventListener("resize", () => {
+    const bd = $("sidebar-backdrop");
+    if (bd) bd.classList.toggle("hidden", state.sidebarCollapsed || window.innerWidth > 860);
+  });
+
   $("btn-rebuild-cache").onclick = async () => {
     $("settings-modal").classList.add("hidden");
     state.staticLoaded = false;
@@ -2529,6 +2809,12 @@
   };
   $("btn-close-lightbox").onclick = () => $("photo-lightbox").classList.add("hidden");
 
+  // Em telas compactas (ex.: Ayaneo Thor), inicia sidebar fechada na primeira vez para privilegiar o mapa
+  if (window.innerWidth <= 860 && !localStorage.getItem(PREFS_KEY)) {
+    state.sidebarCollapsed = true;
+  }
+
+  applyDisplayPrefsToDOM();
   syncAllControlUI();
   setupMapSearch();
   checkSetupAndBoot();

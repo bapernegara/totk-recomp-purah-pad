@@ -96,8 +96,18 @@ window.PurahMap = (function () {
       this.footprint = null;
       this.userMarkers = [];
 
-      // Posição interpolada do Link
+      // Posição interpolada do Link (60/120/Unlocked FPS com dt exponencial)
       this.linkSmooth = null;
+      this._linkTarget = null;
+      this._linkVel = { x: 0, z: 0 };
+      this._liveFps = 60;
+      this._lastFrameTs = 0;
+      this.showCrosshair = false;
+      this._longPressTimer = null;
+      this._longPressRing = null;
+      this._lastTap = { ts: 0, x: 0, y: 0 };
+      this._pinchDist = 0;
+      this._pinchMid = null;
       this.selected = null;
       this.hovered = null;
       this.hitItems = [];
@@ -204,44 +214,152 @@ window.PurahMap = (function () {
         }
       });
 
-      // Suporte touch básico para celular/tablet (--lan)
+      // Suporte multi-touch completo (Ayaneo Thor / handhelds / celular / tablet)
       let lastTouch = null;
-      this.canvas.addEventListener("touchstart", (e) => {
-        if (e.touches.length === 1) {
-          lastTouch = { x: e.touches[0].clientX, y: e.touches[0].clientY, moved: false };
+      let touchMoved = false;
+      const cancelLongPress = () => {
+        if (this._longPressTimer) {
+          clearTimeout(this._longPressTimer);
+          this._longPressTimer = null;
         }
-      });
+        if (this._longPressRing) {
+          this._longPressRing = null;
+          this.dirty = true;
+        }
+      };
+
+      this.canvas.addEventListener(
+        "touchstart",
+        (e) => {
+          const rect = this.canvas.getBoundingClientRect();
+          if (e.touches.length === 2) {
+            cancelLongPress();
+            lastTouch = null;
+            const t0 = e.touches[0];
+            const t1 = e.touches[1];
+            this._pinchDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+            this._pinchMid = {
+              x: (t0.clientX + t1.clientX) / 2 - rect.left,
+              y: (t0.clientY + t1.clientY) / 2 - rect.top,
+            };
+            touchMoved = true;
+            return;
+          }
+          if (e.touches.length === 1) {
+            const t = e.touches[0];
+            const sx = t.clientX - rect.left;
+            const sy = t.clientY - rect.top;
+            lastTouch = { x: t.clientX, y: t.clientY, sx, sy, moved: false };
+            touchMoved = false;
+            cancelLongPress();
+            this._longPressRing = { sx, sy, startTs: performance.now(), dur: 480 };
+            this.dirty = true;
+            this._longPressTimer = setTimeout(() => {
+              this._longPressTimer = null;
+              this._longPressRing = null;
+              if (lastTouch && !lastTouch.moved && this.cb.onContextMarker) {
+                const w = this.screenToWorld(lastTouch.sx, lastTouch.sy);
+                touchMoved = true;
+                lastTouch.moved = true;
+                this.cb.onContextMarker(w.x, w.z, this.layer);
+              }
+              this.dirty = true;
+            }, 480);
+          }
+        },
+        { passive: true }
+      );
       this.canvas.addEventListener(
         "touchmove",
         (e) => {
+          const rect = this.canvas.getBoundingClientRect();
+          if (e.touches.length === 2) {
+            e.preventDefault();
+            cancelLongPress();
+            const t0 = e.touches[0];
+            const t1 = e.touches[1];
+            const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+            const mid = {
+              x: (t0.clientX + t1.clientX) / 2 - rect.left,
+              y: (t0.clientY + t1.clientY) / 2 - rect.top,
+            };
+            if (this._pinchMid) {
+              const mdx = mid.x - this._pinchMid.x;
+              const mdy = mid.y - this._pinchMid.y;
+              if (Math.abs(mdx) > 1 || Math.abs(mdy) > 1) {
+                if (this.followLink && this.cb.onStopFollow) {
+                  this.followLink = false;
+                  this.cb.onStopFollow();
+                }
+                this.camX -= mdx / this.zoom;
+                this.camZ -= mdy / this.zoom;
+              }
+            }
+            if (this._pinchDist > 12 && dist > 12) {
+              const factor = dist / this._pinchDist;
+              this.zoomAt(mid.x, mid.y, this.zoom * factor);
+            }
+            this._pinchDist = dist;
+            this._pinchMid = mid;
+            touchMoved = true;
+            this.dirty = true;
+            return;
+          }
           if (e.touches.length === 1 && lastTouch) {
             e.preventDefault();
-            const dx = e.touches[0].clientX - lastTouch.x;
-            const dy = e.touches[0].clientY - lastTouch.y;
-            if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+            const t = e.touches[0];
+            const dx = t.clientX - lastTouch.x;
+            const dy = t.clientY - lastTouch.y;
+            if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
               lastTouch.moved = true;
+              touchMoved = true;
+              cancelLongPress();
               if (this.followLink && this.cb.onStopFollow) {
                 this.followLink = false;
                 this.cb.onStopFollow();
               }
             }
-            this.camX -= dx / this.zoom;
-            this.camZ -= dy / this.zoom;
-            lastTouch.x = e.touches[0].clientX;
-            lastTouch.y = e.touches[0].clientY;
-            this.dirty = true;
+            if (lastTouch.moved) {
+              this.camX -= dx / this.zoom;
+              this.camZ -= dy / this.zoom;
+              this.dirty = true;
+            }
+            lastTouch.x = t.clientX;
+            lastTouch.y = t.clientY;
+            lastTouch.sx = t.clientX - rect.left;
+            lastTouch.sy = t.clientY - rect.top;
           }
         },
         { passive: false }
       );
       this.canvas.addEventListener("touchend", (e) => {
-        if (lastTouch && !lastTouch.moved && e.changedTouches.length) {
+        cancelLongPress();
+        if (e.touches.length < 2) {
+          this._pinchDist = 0;
+          this._pinchMid = null;
+        }
+        if (lastTouch && !lastTouch.moved && !touchMoved && e.changedTouches.length) {
           const rect = this.canvas.getBoundingClientRect();
-          this._handleClick(e.changedTouches[0].clientX - rect.left, e.changedTouches[0].clientY - rect.top);
-        } else if (lastTouch && lastTouch.moved && this.cb.onViewChange) {
+          const sx = e.changedTouches[0].clientX - rect.left;
+          const sy = e.changedTouches[0].clientY - rect.top;
+          const now = performance.now();
+          if (now - this._lastTap.ts < 290 && Math.hypot(sx - this._lastTap.x, sy - this._lastTap.y) < 32) {
+            this._lastTap = { ts: 0, x: 0, y: 0 };
+            this.zoomAt(sx, sy, this.zoom * 1.65);
+          } else {
+            this._lastTap = { ts: now, x: sx, y: sy };
+            this._handleClick(sx, sy, true);
+          }
+        } else if (touchMoved && e.touches.length === 0 && this.cb.onViewChange) {
           this.cb.onViewChange();
         }
+        if (e.touches.length === 0) lastTouch = null;
+      });
+      this.canvas.addEventListener("touchcancel", () => {
+        cancelLongPress();
         lastTouch = null;
+        this._pinchDist = 0;
+        this._pinchMid = null;
       });
     }
 
@@ -325,6 +443,33 @@ window.PurahMap = (function () {
       }
     }
 
+    setLiveFps(fps) {
+      const n = Number(fps);
+      this._liveFps = (n === 30 || n === 60 || n === 0) ? n : 60;
+    }
+
+    panBy(dxScreen, dyScreen) {
+      if (this.followLink && this.cb.onStopFollow) {
+        this.followLink = false;
+        this.cb.onStopFollow();
+      }
+      this.camX += dxScreen / this.zoom;
+      this.camZ += dyScreen / this.zoom;
+      this.dirty = true;
+      if (this.cb.onCursorMove) this.cb.onCursorMove(this.camX, this.camZ);
+      this._updateHover(this.w / 2, this.h / 2);
+    }
+
+    selectAtCenter() {
+      this._handleClick(this.w / 2, this.h / 2, true);
+    }
+
+    openMarkerAtCenter() {
+      if (this.cb.onContextMarker) {
+        this.cb.onContextMarker(this.camX, this.camZ, this.layer);
+      }
+    }
+
     setData({ mapData, entitiesData, questsData, snapshot, live, footprint, userMarkers }) {
       if (mapData !== undefined) this.mapData = mapData;
       if (entitiesData !== undefined) this.entitiesData = entitiesData;
@@ -335,11 +480,38 @@ window.PurahMap = (function () {
         const p = live && live.player && live.player.pos;
         const lyr = live && live.player && live.player.layer;
         if (p) {
+          const now = performance.now();
+          if (this._linkTarget) {
+            const dt = (now - this._linkTarget.ts) / 1000;
+            const dx = p[0] - this._linkTarget.x;
+            const dz = p[2] - this._linkTarget.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist > 60) {
+              // Teletransporte / Fast travel: snap imediato
+              this._linkVel = { x: 0, z: 0 };
+              this.linkSmooth = { x: p[0], z: p[2], heading: live.player.heading || 0 };
+              if (this.followLink && !this._dragging) {
+                this.camX = p[0];
+                this.camZ = p[2];
+              }
+            } else if (dt > 0.004 && dt < 0.5) {
+              const vx = Math.max(-180, Math.min(180, dx / dt));
+              const vz = Math.max(-180, Math.min(180, dz / dt));
+              this._linkVel.x = this._linkVel.x * 0.4 + vx * 0.6;
+              this._linkVel.z = this._linkVel.z * 0.4 + vz * 0.6;
+            }
+          }
+          this._linkTarget = {
+            x: p[0],
+            z: p[2],
+            heading: typeof live.player.heading === "number" ? live.player.heading : 0,
+            ts: now,
+          };
           if (this.autoLayer && lyr && lyr !== this.layer) {
             this.layer = lyr;
             if (this.cb.onLayerChange) this.cb.onLayerChange(lyr);
           }
-          if (this.followLink && !this._dragging) {
+          if (!this.linkSmooth && this.followLink && !this._dragging) {
             this.camX = p[0];
             this.camZ = p[2];
           }
@@ -514,9 +686,9 @@ window.PurahMap = (function () {
       }
     }
 
-    _handleClick(sx, sy) {
+    _handleClick(sx, sy, isTouch = false) {
       let best = null;
-      let bestD = 20;
+      let bestD = isTouch ? 28 : 20;
       for (let i = this.hitItems.length - 1; i >= 0; i--) {
         const it = this.hitItems[i];
         const d = Math.hypot(sx - it.sx, sy - it.sy);
@@ -531,28 +703,60 @@ window.PurahMap = (function () {
     }
 
     _startLoop() {
-      const frame = () => {
-        // Suaviza movimento do Link ao vivo
-        const lp = this.live && this.live.player && this.live.player.pos;
-        if (lp) {
+      const frame = (now) => {
+        const rawDt = this._lastFrameTs ? (now - this._lastFrameTs) / 1000 : 1 / 60;
+        const dt = Math.min(0.08, Math.max(0.001, rawDt));
+        this._lastFrameTs = now;
+
+        // Interpolação suave independente da taxa de atualização (30 / 60 / Unlocked FPS)
+        if (this._linkTarget) {
+          const t = this._linkTarget;
+          const age = Math.min(0.08, Math.max(0, (now - t.ts) / 1000));
+          const lead = this._liveFps === 30 ? age * 0.65 : age * 0.45;
+          const goalX = t.x + this._linkVel.x * lead;
+          const goalZ = t.z + this._linkVel.z * lead;
+
           if (!this.linkSmooth) {
-            this.linkSmooth = { x: lp[0], z: lp[2], heading: this.live.player.heading || 0 };
+            this.linkSmooth = { x: t.x, z: t.z, heading: t.heading };
             this.dirty = true;
           } else {
-            const dx = lp[0] - this.linkSmooth.x;
-            const dz = lp[2] - this.linkSmooth.z;
-            if (Math.abs(dx) > 0.05 || Math.abs(dz) > 0.05) {
-              this.linkSmooth.x += dx * 0.35;
-              this.linkSmooth.z += dz * 0.35;
+            const lambda = this._liveFps === 0 ? 28 : this._liveFps === 60 ? 22 : 16;
+            const alpha = 1 - Math.exp(-lambda * dt);
+            const dx = goalX - this.linkSmooth.x;
+            const dz = goalZ - this.linkSmooth.z;
+            if (Math.hypot(dx, dz) > 0.015) {
+              this.linkSmooth.x += dx * alpha;
+              this.linkSmooth.z += dz * alpha;
               this.dirty = true;
+            } else {
+              this.linkSmooth.x = goalX;
+              this.linkSmooth.z = goalZ;
             }
-            const h = this.live.player.heading;
-            if (typeof h === "number" && Math.abs(h - this.linkSmooth.heading) > 0.2) {
-              this.linkSmooth.heading = h;
+
+            // Interpolação angular pelo menor arco (evita salto 359° -> 0°)
+            let dh = ((t.heading - this.linkSmooth.heading + 540) % 360) - 180;
+            if (Math.abs(dh) > 0.15) {
+              this.linkSmooth.heading = (this.linkSmooth.heading + dh * (1 - Math.exp(-20 * dt)) + 360) % 360;
+              this.dirty = true;
+            } else {
+              this.linkSmooth.heading = t.heading;
+            }
+          }
+
+          if (this.followLink && !this._dragging) {
+            const camAlpha = 1 - Math.exp(-(this._liveFps === 0 ? 22 : 15) * dt);
+            const cdx = this.linkSmooth.x - this.camX;
+            const cdz = this.linkSmooth.z - this.camZ;
+            if (Math.hypot(cdx, cdz) > 0.02) {
+              this.camX += cdx * camAlpha;
+              this.camZ += cdz * camAlpha;
               this.dirty = true;
             }
           }
         }
+
+        if (this._longPressRing) this.dirty = true;
+
         if (this.dirty) {
           this.dirty = false;
           this.render();
@@ -633,6 +837,42 @@ window.PurahMap = (function () {
 
       // Seta do Link (sempre por cima)
       this._drawPlayer(ctx);
+
+      // Mira Zonai central no modo controle (Gamepad)
+      if (this.showCrosshair) {
+        const cx = w / 2;
+        const cy = h / 2;
+        ctx.save();
+        ctx.strokeStyle = "rgba(55, 224, 194, 0.9)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 12, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(cx - 20, cy); ctx.lineTo(cx - 7, cy);
+        ctx.moveTo(cx + 7, cy); ctx.lineTo(cx + 20, cy);
+        ctx.moveTo(cx, cy - 20); ctx.lineTo(cx, cy - 7);
+        ctx.moveTo(cx, cy + 7); ctx.lineTo(cx, cy + 20);
+        ctx.stroke();
+        ctx.fillStyle = "#e5c365";
+        ctx.beginPath();
+        ctx.arc(cx, cy, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Anel de progresso para toque longo (480ms)
+      if (this._longPressRing) {
+        const lp = this._longPressRing;
+        const p = Math.min(1, (performance.now() - lp.startTs) / lp.dur);
+        ctx.save();
+        ctx.strokeStyle = "rgba(229, 195, 101, 0.9)";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(lp.sx, lp.sy, 22, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p);
+        ctx.stroke();
+        ctx.restore();
+      }
 
       ctx.restore();
     }

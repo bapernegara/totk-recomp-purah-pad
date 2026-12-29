@@ -909,3 +909,330 @@ textarea.form-control { min-height: 85px; resize: vertical; }
 }
 .mini-map-btn:hover { background: rgba(55, 224, 194, 0.25); }
 
+/* ============================================================================
+   Purah Pad v2.0 Beta — Estética Nativa TotK, Overlay, Gamepad & Touch/Mobile
+   ============================================================================ */
+
+:root {
+  --overlay-alpha: 0.92;
+  --ui-zoom: 1;
+}
+
+/* Frame nativo com moldura dourada Zonai */
+body.native-window {
+  border: 1px solid rgba(229, 195, 101, 0.42);
+  box-shadow: inset 0 0 0 1px rgba(55, 224, 194, 0.14);
+}
+body.native-window #top-bar {
+  background:
+    radial-gradient(ellipse at 12% 0%, rgba(55, 224, 194, 0.14), transparent 55%),
+    linear-gradient(180deg, #16252f 0%, #0d161d 100%);
+  border-bottom: 1px solid rgba(229, 195, 101, 0.45);
+  box-shadow: 0 2px 18px rgba(0, 0, 0, 0.48);
+  cursor: default;
+}
+#top-bar::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; top: 57px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(55, 224, 194, 0.55) 20%, rgba(229, 195, 101, 0.6) 50%, rgba(55, 224, 194, 0.55) 80%, transparent);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.native-win-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 6px;
+  padding-left: 8px;
+  border-left: 1px solid rgba(229, 195, 101, 0.25);
+}
+.win-ctrl-btn {
+  width: 30px;
+  height: 28px;
+  border-radius: 6px;
+  background: rgba(21, 33, 42, 0.8);
+  border: 1px solid rgba(52, 82, 103, 0.7);
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: 0.14s;
+}
+.win-ctrl-btn:hover { border-color: var(--teal); color: var(--teal); background: rgba(55, 224, 194, 0.14); }
+.win-ctrl-btn.win-overlay-btn:hover { border-color: var(--gold); color: var(--gold); background: var(--gold-dim); }
+.win-ctrl-btn.win-close-btn:hover { border-color: var(--danger); color: #fff; background: var(--danger); }
+
+/* Modo Overlay Translúcido (Single-Screen) */
+body.mode-overlay {
+  background: rgba(9, 15, 20, var(--overlay-alpha));
+  border: 1.5px solid rgba(229, 195, 101, 0.6);
+  border-radius: 12px;
+  box-shadow: inset 0 0 28px rgba(55, 224, 194, 0.08);
+}
+body.mode-overlay #app-main,
+body.mode-overlay .tab-view,
+body.mode-overlay .map-stage {
+  background: transparent;
+}
+body.mode-overlay .map-sidebar,
+body.mode-overlay .detail-panel,
+body.mode-overlay .map-detail,
+body.mode-overlay .modal-card {
+  background: rgba(14, 23, 30, 0.94);
+  backdrop-filter: blur(10px);
+}
+
+/* HUD Mini-Mapa Passivo (Click-Through no canto) */
+body.overlay-hud-passive {
+  border-radius: 14px;
+  border: 2px solid rgba(229, 195, 101, 0.72);
+  box-shadow: 0 0 18px rgba(55, 224, 194, 0.22);
+}
+body.overlay-hud-passive #top-bar,
+body.overlay-hud-passive #map-sidebar,
+body.overlay-hud-passive .map-toolbar,
+body.overlay-hud-passive #map-detail,
+body.overlay-hud-passive #map-nearby,
+body.overlay-hud-passive #wiki-filter-banner,
+body.overlay-hud-passive #gamepad-bar,
+body.overlay-hud-passive #sidebar-backdrop {
+  display: none !important;
+}
+body.overlay-hud-passive #app-main { height: 100vh; }
+body.overlay-hud-passive .map-statusbar {
+  left: 8px; right: 8px; bottom: 8px;
+  justify-content: center;
+  font-size: 11px;
+  padding: 3px 8px;
+  background: rgba(9, 15, 20, 0.8);
+  border-color: rgba(229, 195, 101, 0.45);
+}
+
+/* Touch support on map canvas */
+#map-canvas {
+  touch-action: none;
+  -webkit-user-select: none;
+}
+
+/* Sidebar backdrop for compact slide-over mode */
+.sidebar-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(5, 9, 12, 0.58);
+  z-index: 25;
+}
+
+/* Modal scroll + Settings groups */
+.modal-scrollable {
+  max-width: 640px;
+  width: min(94vw, 640px);
+  max-height: 88vh;
+  overflow-y: auto;
+}
+.settings-group {
+  margin-bottom: 14px;
+  padding: 12px;
+  background: rgba(11, 17, 22, 0.55);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.settings-group-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.9px;
+  color: var(--gold);
+  margin-bottom: 9px;
+}
+.settings-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.settings-checks {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.hotkey-btn {
+  text-align: center;
+  font-family: Consolas, monospace;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  color: var(--teal);
+  cursor: pointer;
+}
+.hotkey-btn.recording {
+  border-color: var(--gold);
+  color: var(--gold);
+  background: var(--gold-dim);
+  animation: gpPulse 1s ease-in-out infinite;
+}
+
+/* Gamepad focus ring & prompt strip */
+.gp-focus {
+  outline: 2.5px solid var(--gold) !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(55, 224, 194, 0.25), 0 0 14px rgba(229, 195, 101, 0.45) !important;
+  position: relative;
+  z-index: 6;
+}
+@keyframes gpPulse {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(229, 195, 101, 0.35); }
+  50% { box-shadow: 0 0 0 5px rgba(229, 195, 101, 0.15); }
+}
+
+.gamepad-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+  padding: 6px 14px;
+  background: rgba(10, 17, 22, 0.92);
+  border: 1px solid rgba(229, 195, 101, 0.48);
+  border-radius: 999px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
+  z-index: 80;
+  pointer-events: none;
+  max-width: 96vw;
+}
+.gp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+.gp-chip kbd {
+  background: rgba(55, 224, 194, 0.16);
+  border: 1px solid rgba(55, 224, 194, 0.55);
+  color: var(--teal);
+  font-family: Consolas, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+/* ============================================================================
+   Responsividade: Ayaneo Thor, Dual-Screen Handhelds & Telas Menores / Touch
+   ============================================================================ */
+@media (max-width: 1080px) {
+  .brand { min-width: 140px; }
+  .hud-hearts { max-width: 150px; }
+  .hud-chip.coords { min-width: 112px; font-size: 11px; }
+  .tab-btn { padding: 7px 12px; font-size: 13px; }
+}
+
+@media (max-width: 860px), (max-height: 580px) {
+  #top-bar {
+    height: auto;
+    min-height: 50px;
+    flex-wrap: wrap;
+    padding: 6px 10px;
+    gap: 6px 10px;
+  }
+  #top-bar::after { display: none; }
+  .brand { min-width: auto; gap: 7px; }
+  .brand-title { font-size: 12px; }
+  .hud-hearts { display: none; }
+  .hud-stats { gap: 4px; }
+  .hud-chip { padding: 3px 6px; font-size: 11px; }
+  .hud-chip.coords { min-width: auto; }
+  .main-tabs {
+    order: 3;
+    width: 100%;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+  .main-tabs::-webkit-scrollbar { display: none; }
+  .tab-btn {
+    padding: 8px 12px;
+    min-height: 36px;
+    font-size: 13px;
+    white-space: nowrap;
+    flex: 1 0 auto;
+  }
+  #app-main { height: calc(100vh - 96px); }
+
+  /* Sidebar como painel deslizante (slide-over) sobre o mapa */
+  .map-sidebar {
+    position: absolute;
+    left: 0; top: 0; bottom: 0;
+    width: min(310px, 84vw);
+    max-width: 84vw;
+    z-index: 30;
+    box-shadow: 6px 0 28px rgba(0, 0, 0, 0.65);
+    transition: transform 0.2s ease;
+  }
+  .map-sidebar.collapsed {
+    width: min(310px, 84vw);
+    transform: translateX(-105%);
+    pointer-events: none;
+  }
+
+  /* Drawers de detalhe e Nearby como bottom-sheet em telas estreitas */
+  .map-detail,
+  .nearby-drawer {
+    left: 8px;
+    right: 8px;
+    top: auto;
+    bottom: 8px;
+    width: auto;
+    max-height: 54vh;
+    border-radius: 12px;
+  }
+
+  .inv-body, .quests-body, .archives-body, .wiki-body { flex-direction: column; }
+  .detail-panel {
+    width: 100%;
+    max-height: 44vh;
+    border-left: none;
+    border-top: 1px solid var(--border);
+  }
+  .settings-grid-2 { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 560px) {
+  .tool-btn { padding: 8px 10px; font-size: 12px; min-height: 38px; }
+  .map-toolbar { gap: 4px; top: 8px; left: 8px; right: 8px; flex-wrap: wrap; }
+  .win-ctrl-btn { width: 28px; height: 28px; }
+  .native-win-controls { margin-left: 2px; padding-left: 4px; }
+}
+
+/* Touch targets confortáveis em telas sensíveis ao toque */
+@media (pointer: coarse) {
+  .tab-btn,
+  .tool-btn,
+  .btn,
+  .layer-btn,
+  .mode-btn,
+  .pill,
+  .form-control,
+  .icon-btn,
+  .win-ctrl-btn {
+    min-height: 40px;
+  }
+  .icon-btn, .win-ctrl-btn { min-width: 40px; }
+  .mini-check { padding: 5px 0; font-size: 13px; }
+  .mini-check input[type="checkbox"] { width: 18px; height: 18px; }
+  .assist-slider { height: 28px; }
+  .cat-row { padding: 9px 10px; }
+}
+
+

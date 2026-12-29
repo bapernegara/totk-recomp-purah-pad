@@ -19,6 +19,8 @@ SYSTEM_WINMM = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / 
 VCVARS64 = Path(r"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat")
 
 EMBED_PYTHON_URL = "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip"
+WEBVIEW2_NUGET_URL = "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/1.0.2903.40"
+HOST_CPP = Path(__file__).resolve().parent / "purah_host.cpp"
 KEEP_RUNTIME_BINARIES = frozenset({
     "python312.dll",
     "python3.dll",
@@ -464,13 +466,104 @@ def build_embedded_python() -> Path:
     return emb_dir
 
 
-def package_release(dll_path: Path, embedded_py_dir: Path | None) -> None:
+def _download_webview2_sdk() -> tuple[Path, Path]:
+    """Baixa (com cache local) o NuGet oficial Microsoft.Web.WebView2 e extrai headers + lib x64."""
+    dl_dir = BUILD_DIR / "downloads"
+    dl_dir.mkdir(parents=True, exist_ok=True)
+    nupkg = dl_dir / "Microsoft.Web.WebView2.1.0.2903.40.nupkg"
+    if not (nupkg.is_file() and zipfile.is_zipfile(nupkg)):
+        print(f"Baixando Microsoft.Web.WebView2 SDK: {WEBVIEW2_NUGET_URL}")
+        req = urllib.request.Request(WEBVIEW2_NUGET_URL, headers={"User-Agent": "Mozilla/5.0"})
+        tmp_path = nupkg.with_suffix(".tmp")
+        with urllib.request.urlopen(req, timeout=90) as resp, tmp_path.open("wb") as out:
+            shutil.copyfileobj(resp, out)
+        if not zipfile.is_zipfile(tmp_path):
+            tmp_path.unlink(missing_ok=True)
+            raise RuntimeError("Pacote WebView2 baixado não é um ZIP válido")
+        tmp_path.replace(nupkg)
+
+    sdk_dir = BUILD_DIR / "webview2_sdk"
+    inc_dir = sdk_dir / "include"
+    lib_dir = sdk_dir / "x64"
+    header = inc_dir / "WebView2.h"
+    lib = lib_dir / "WebView2LoaderStatic.lib"
+    if header.is_file() and lib.is_file():
+        return inc_dir, lib
+
+    inc_dir.mkdir(parents=True, exist_ok=True)
+    lib_dir.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(nupkg) as zf:
+        for member in zf.namelist():
+            norm = member.replace("\\", "/")
+            if norm.startswith("build/native/include/") and norm.endswith(".h"):
+                target = inc_dir / Path(norm).name
+                target.write_bytes(zf.read(member))
+            elif norm == "build/native/x64/WebView2LoaderStatic.lib":
+                lib.write_bytes(zf.read(member))
+    if not (header.is_file() and lib.is_file()):
+        raise FileNotFoundError("WebView2.h ou WebView2LoaderStatic.lib não encontrados no NuGet")
+    return inc_dir, lib
+
+
+def compile_host_dll() -> Path:
+    """Compila purah_host.cpp -> purah_host.dll (WebView2 nativo + overlay + XInput)."""
+    if not VCVARS64.is_file():
+        raise FileNotFoundError(f"vcvars64.bat não encontrado: {VCVARS64}")
+    inc_dir, static_lib = _download_webview2_sdk()
+    bat_path = BUILD_DIR / "build_host.bat"
+    out_dll = BUILD_DIR / "purah_host.dll"
+    bat_path.write_text(
+        "@echo off\n"
+        f'call "{VCVARS64}" >nul\n'
+        f'cd /d "{BUILD_DIR}"\n'
+        f'cl /nologo /O2 /W3 /EHsc /LD /MT /I"{inc_dir}" "{HOST_CPP}" '
+        f'/link /OUT:"{out_dll}" "{static_lib}" '
+        "ole32.lib user32.lib gdi32.lib dwmapi.lib advapi32.lib shlwapi.lib shell32.lib || exit /b 1\n",
+        encoding="ascii",
+    )
+    res = subprocess.run(["cmd.exe", "/c", str(bat_path)], capture_output=True, text=True)
+    if res.returncode != 0:
+        print(res.stdout)
+        print(res.stderr)
+        raise RuntimeError(f"Compilação de purah_host.dll falhou com código {res.returncode}")
+    if not out_dll.is_file():
+        raise FileNotFoundError("purah_host.dll não foi gerada")
+    return out_dll
+
+
+def generate_purah_icon(out_ico: Path) -> Path:
+    """Gera ícone nativo multi-tamanho (16/32/48/64) com o Olho de Purah estilo TotK."""
+    from PIL import Image, ImageDraw
+
+    size = 256
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    # Fundo circular obsidiana com borda dourada
+    draw.ellipse((10, 10, size - 10, size - 10), fill=(11, 18, 24, 255), outline=(229, 195, 101, 255), width=10)
+    draw.ellipse((28, 28, size - 28, size - 28), outline=(55, 224, 194, 180), width=5)
+    # Olho Sheikah/Purah luminoso
+    draw.ellipse((46, 86, size - 46, size - 86), outline=(55, 224, 194, 255), width=12)
+    draw.ellipse((98, 98, size - 98, size - 98), fill=(55, 224, 194, 255))
+    draw.ellipse((116, 116, size - 116, size - 116), fill=(11, 18, 24, 255))
+    # Raios superiores e lágrima inferior
+    draw.line((128, 42, 128, 76), fill=(229, 195, 101, 255), width=10)
+    draw.line((74, 58, 94, 84), fill=(229, 195, 101, 255), width=9)
+    draw.line((182, 58, 162, 84), fill=(229, 195, 101, 255), width=9)
+    draw.polygon([(128, 184), (112, 212), (128, 224), (144, 212)], fill=(229, 195, 101, 255))
+    out_ico.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out_ico, format="ICO", sizes=[(16, 16), (32, 32), (48, 48), (64, 64)])
+    return out_ico
+
+
+def package_release(dll_path: Path, host_dll_path: Path | None, embedded_py_dir: Path | None) -> None:
     if RELEASE_DIR.exists():
         shutil.rmtree(RELEASE_DIR)
     RELEASE_DIR.mkdir(parents=True, exist_ok=True)
     pp_dir = RELEASE_DIR / "PurahPad"
     pp_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(dll_path, RELEASE_DIR / "winmm.dll")
+    if host_dll_path is not None and host_dll_path.is_file():
+        shutil.copy2(host_dll_path, pp_dir / "purah_host.dll")
 
     for py_name in PY_SOURCE_FILES:
         shutil.copy2(ROOT_DIR / py_name, pp_dir / py_name)
@@ -478,6 +571,7 @@ def package_release(dll_path: Path, embedded_py_dir: Path | None) -> None:
         shutil.copytree(embedded_py_dir, pp_dir / "python")
 
     shutil.copytree(ROOT_DIR / "web", pp_dir / "web")
+    generate_purah_icon(pp_dir / "web" / "purah.ico")
     if (ROOT_DIR / "Iniciar Purah Pad.bat").is_file():
         shutil.copy2(ROOT_DIR / "Iniciar Purah Pad.bat", pp_dir / "Iniciar Purah Pad.bat")
     if (ROOT_DIR / "README.md").is_file():
@@ -487,8 +581,8 @@ def package_release(dll_path: Path, embedded_py_dir: Path | None) -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Compila winmm.dll e gera o pacote standalone embutido do Purah Pad.")
-    ap.add_argument("--proxy-only", action="store_true", help="Compila apenas winmm.dll sem montar o runtime Python embutido")
+    ap = argparse.ArgumentParser(description="Compila winmm.dll, purah_host.dll e gera o pacote standalone do Purah Pad.")
+    ap.add_argument("--proxy-only", action="store_true", help="Compila apenas winmm.dll e purah_host.dll sem montar o runtime Python embutido")
     args = ap.parse_args()
 
     exports = parse_pe_exports(SYSTEM_WINMM)
@@ -499,8 +593,11 @@ def main() -> None:
     print(f"winmm.dll compilada ({dll_path.stat().st_size} bytes), exports={len(out_exports)}")
     assert len(out_exports) == len(exports)
 
+    host_dll_path = compile_host_dll()
+    print(f"purah_host.dll compilada ({host_dll_path.stat().st_size} bytes)")
+
     embedded_py_dir = None if args.proxy_only else build_embedded_python()
-    package_release(dll_path, embedded_py_dir)
+    package_release(dll_path, host_dll_path, embedded_py_dir)
     print(f"Pacote pronto em {RELEASE_DIR}")
 
 

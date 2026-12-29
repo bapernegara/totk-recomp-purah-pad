@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import multiprocessing
 import os
 import socket
@@ -313,8 +314,96 @@ def _write_hwnd_slot(hwnd_slot_addr: int, hwnd: int | None) -> None:
         ctypes.c_void_p.from_address(hwnd_slot_addr).value = int(hwnd) if hwnd else 0
 
 
+def _build_host_config(prefs: dict[str, Any], mon: dict[str, Any] | None = None) -> dict[str, Any]:
+    cfg: dict[str, Any] = {
+        "displayMode": prefs.get("displayMode", "window"),
+        "overlayLayout": prefs.get("overlayLayout", "fullscreen"),
+        "overlayCorner": prefs.get("overlayCorner", "top-right"),
+        "overlaySize": prefs.get("overlaySize", "medium"),
+        "overlayOpacity": int(prefs.get("overlayOpacity", 92)),
+        "overlayPassiveHud": bool(prefs.get("overlayPassiveHud", True)),
+        "overlayHotkey": str(prefs.get("overlayHotkey", "F9") or "F9"),
+        "overlayGamepadCombo": str(prefs.get("overlayGamepadCombo", "lb_back") or "lb_back"),
+    }
+    if mon:
+        cfg["monX"] = int(mon.get("x", 0))
+        cfg["monY"] = int(mon.get("y", 0))
+        cfg["monW"] = int(mon.get("width", 1280))
+        cfg["monH"] = int(mon.get("height", 720))
+    return cfg
+
+
+def _load_native_host() -> Any | None:
+    """Carrega PurahPad/purah_host.dll (WebView2 nativo) se disponível."""
+    dll_path = Path(__file__).resolve().parent / "purah_host.dll"
+    if not dll_path.is_file():
+        return None
+    try:
+        lib = ctypes.CDLL(str(dll_path))
+        lib.purah_host_run.argtypes = [
+            ctypes.c_wchar_p,
+            ctypes.c_wchar_p,
+            ctypes.c_wchar_p,
+            ctypes.c_wchar_p,
+            ctypes.c_void_p,
+        ]
+        lib.purah_host_run.restype = ctypes.c_int
+        lib.purah_host_apply_config.argtypes = [ctypes.c_wchar_p]
+        lib.purah_host_apply_config.restype = None
+        lib.purah_host_toggle_overlay.argtypes = []
+        lib.purah_host_toggle_overlay.restype = None
+        lib.purah_host_shutdown.argtypes = []
+        lib.purah_host_shutdown.restype = None
+        return lib
+    except OSError as exc:
+        _log(f"Native host DLL unavailable ({exc}); will fall back to browser app mode.")
+        return None
+
+
+def _attach_host_callbacks(runtime: Any, host_lib: Any, mon: dict[str, Any]) -> None:
+    def on_cfg(ui_prefs: dict[str, Any]) -> None:
+        try:
+            payload = json.dumps(_build_host_config(ui_prefs, mon), ensure_ascii=False)
+            host_lib.purah_host_apply_config(payload)
+        except Exception as exc:
+            _log(f"purah_host_apply_config error: {exc}")
+
+    def on_action(action: str) -> None:
+        try:
+            if action == "toggle_overlay":
+                host_lib.purah_host_toggle_overlay()
+            elif action == "close":
+                host_lib.purah_host_shutdown()
+        except Exception as exc:
+            _log(f"purah_host action error ({action}): {exc}")
+
+    runtime.on_host_config_change = on_cfg
+    runtime.on_host_action = on_action
+
+
+def _run_native_window(host_lib: Any, url: str, mon: dict[str, Any], settings: dict[str, Any], hwnd_slot_addr: int = 0) -> int:
+    user_data = CACHE_DIR / "webview2_data"
+    user_data.mkdir(parents=True, exist_ok=True)
+    icon_path = Path(__file__).resolve().parent / "web" / "purah.ico"
+    cfg = _build_host_config(settings.get("ui_prefs") or {}, mon)
+    cfg_json = json.dumps(cfg, ensure_ascii=False)
+    _log(
+        f"Launching native WebView2 Purah Pad host: url={url}, mode={cfg['displayMode']}, "
+        f"hotkey={cfg['overlayHotkey']}, gp={cfg['overlayGamepadCombo']}, monitor={mon['device']} {mon['width']}x{mon['height']}"
+    )
+    return int(
+        host_lib.purah_host_run(
+            url,
+            str(user_data),
+            str(icon_path) if icon_path.is_file() else "",
+            cfg_json,
+            ctypes.c_void_p(hwnd_slot_addr) if hwnd_slot_addr else None,
+        )
+    )
+
+
 def run_embedded(game_dir: str, hwnd_slot_addr: int = 0) -> None:
-    """Executa o servidor e abre a janela Purah Pad diretamente embutido no processo do jogo."""
+    """Executa o servidor e abre a janela nativa Purah Pad diretamente embutido no processo do jogo."""
     py_dir = Path(__file__).resolve().parent / "python"
     if py_dir.is_dir() and hasattr(os, "add_dll_directory"):
         try:
@@ -353,17 +442,27 @@ def run_embedded(game_dir: str, hwnd_slot_addr: int = 0) -> None:
             f"browser={browser}, monitor={mon['device']} {mon['width']}x{mon['height']}"
         )
 
-        proc: subprocess.Popen[Any] | None = None
+        used_native = False
         if os.environ.get("PURAH_PAD_NO_BROWSER") != "1":
-            proc, hwnd = _launch_browser_window(url, mon, browser)
-            if hwnd:
-                _write_hwnd_slot(hwnd_slot_addr, hwnd)
+            host_lib = None if os.environ.get("PURAH_PAD_FORCE_BROWSER") == "1" else _load_native_host()
+            if host_lib is not None:
+                _attach_host_callbacks(runtime, host_lib, mon)
+                rc = _run_native_window(host_lib, url, mon, settings, hwnd_slot_addr=hwnd_slot_addr)
+                if rc == 0:
+                    used_native = True
+                else:
+                    _log(f"Native WebView2 host returned {rc}; falling back to browser app mode.")
+            if not used_native:
+                _proc, hwnd = _launch_browser_window(url, mon, browser)
+                if hwnd:
+                    _write_hwnd_slot(hwnd_slot_addr, hwnd)
 
-        while not runtime.stop_event.is_set():
-            time.sleep(1.0)
-            if hwnd_slot_addr:
-                active_hwnd = _find_app_window(None)
-                _write_hwnd_slot(hwnd_slot_addr, active_hwnd)
+        if not used_native:
+            while not runtime.stop_event.is_set():
+                time.sleep(1.0)
+                if hwnd_slot_addr:
+                    active_hwnd = _find_app_window(None)
+                    _write_hwnd_slot(hwnd_slot_addr, active_hwnd)
     except Exception:
         _log(f"EMBEDDED FATAL ERROR:\n{traceback.format_exc()}")
     finally:
@@ -446,6 +545,25 @@ def main() -> None:
                 if mutex:
                     _kernel32.CloseHandle(mutex)
             return
+
+        host_lib = None if (args.lan or os.environ.get("PURAH_PAD_FORCE_BROWSER") == "1") else _load_native_host()
+        if host_lib is not None:
+            _attach_host_callbacks(runtime, host_lib, mon)
+            if args.watch_pid:
+                threading.Thread(
+                    target=_watch_parent_pid,
+                    args=(args.watch_pid, lambda: (host_lib.purah_host_shutdown(), runtime.stop_event.set())),
+                    daemon=True,
+                ).start()
+            rc = _run_native_window(host_lib, url, mon, settings)
+            if rc == 0:
+                runtime.stop_event.set()
+                srv.shutdown()
+                srv.server_close()
+                if mutex:
+                    _kernel32.CloseHandle(mutex)
+                return
+            _log(f"Native WebView2 host returned {rc}; falling back to browser app mode.")
 
         proc, saw_hwnd = _launch_browser_window(url, mon, browser)
 

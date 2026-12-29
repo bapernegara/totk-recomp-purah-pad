@@ -49,6 +49,12 @@ _UI_PREF_ENUMS: dict[str, tuple[str, ...]] = {
     "mapMode": ("spoiler_free", "assist", "full"),
     "layer": ("sky", "surface", "depths"),
     "activeTab": ("map", "inventory", "quests", "archives", "wiki"),
+    "uiScale": ("auto", "80", "90", "100", "115", "125"),
+    "displayMode": ("window", "overlay"),
+    "overlayLayout": ("fullscreen", "hud_corner", "side_panel"),
+    "overlayCorner": ("top-right", "top-left", "bottom-right", "bottom-left"),
+    "overlaySize": ("small", "medium", "large"),
+    "overlayGamepadCombo": ("lb_back", "l3_r3", "lb_rb_back", "back_start", "none"),
 }
 _UI_PREF_BOOLS = (
     "fogOfWar",
@@ -65,6 +71,8 @@ _UI_PREF_BOOLS = (
     "archiveSpoiler",
     "wikiShopsOnly",
     "wikiAllRanks",
+    "overlayPassiveHud",
+    "gamepadPrompts",
 )
 _UI_PREF_FLOATS: dict[str, tuple[float, float]] = {
     "zoom": (0.06, 2.6),
@@ -73,6 +81,17 @@ _UI_PREF_FLOATS: dict[str, tuple[float, float]] = {
 }
 _UI_PREF_STRS = ("nearbyFilter", "invCat", "questCat", "questStatus", "archiveSub", "archiveCat", "wikiCat")
 _ALLOWED_ENTITY_KEYS = ("npcs", "animals", "plants", "monsters")
+_HOST_PREF_KEYS = frozenset({
+    "displayMode",
+    "overlayLayout",
+    "overlayCorner",
+    "overlaySize",
+    "overlayOpacity",
+    "overlayPassiveHud",
+    "overlayHotkey",
+    "overlayGamepadCombo",
+})
+_HOTKEY_RE = re.compile(r"^[A-Za-z0-9+~` ]{1,28}$")
 
 
 def _sanitize_ui_prefs(raw: Any) -> dict[str, Any]:
@@ -91,6 +110,19 @@ def _sanitize_ui_prefs(raw: Any) -> dict[str, Any]:
     ar = raw.get("assistRadius")
     if isinstance(ar, (int, float)) and not isinstance(ar, bool) and math.isfinite(ar):
         out["assistRadius"] = max(50, min(1000, int(round(ar))))
+    fps = raw.get("liveFps")
+    if isinstance(fps, (int, float)) and not isinstance(fps, bool) and math.isfinite(fps):
+        iv = int(round(fps))
+        if iv in (0, 30, 60):
+            out["liveFps"] = iv
+    op = raw.get("overlayOpacity")
+    if isinstance(op, (int, float)) and not isinstance(op, bool) and math.isfinite(op):
+        out["overlayOpacity"] = max(30, min(100, int(round(op))))
+    hk = raw.get("overlayHotkey")
+    if isinstance(hk, str):
+        s = hk.strip()
+        if s and _HOTKEY_RE.match(s):
+            out["overlayHotkey"] = s
     for k, (lo, hi) in _UI_PREF_FLOATS.items():
         v = raw.get(k)
         if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
@@ -179,6 +211,11 @@ class PurahPadRuntime:
 
         self._markers_lock = threading.Lock()
         self._markers: list[dict[str, Any]] = self._load_markers()
+
+        init_ui = _sanitize_ui_prefs(load_settings().get("ui_prefs") or {})
+        self.live_fps: int = int(init_ui.get("liveFps", 60))
+        self.on_host_config_change: Any = None
+        self.on_host_action: Any = None
 
     def _load_markers(self) -> list[dict[str, Any]]:
         if USER_MARKERS_PATH.is_file():
@@ -326,8 +363,11 @@ class PurahPadRuntime:
         if isinstance(body.get("ui_prefs"), dict):
             cur_cfg = load_settings()
             merged_prefs = _sanitize_ui_prefs(cur_cfg.get("ui_prefs") or {})
-            merged_prefs.update(_sanitize_ui_prefs(body["ui_prefs"]))
+            incoming = _sanitize_ui_prefs(body["ui_prefs"])
+            merged_prefs.update(incoming)
             updates["ui_prefs"] = merged_prefs
+            if "liveFps" in incoming:
+                self.live_fps = int(incoming["liveFps"])
             if "mapMode" in merged_prefs:
                 updates["map_mode"] = merged_prefs["mapMode"]
                 updates["spoiler_free"] = merged_prefs["mapMode"] == "spoiler_free"
@@ -341,6 +381,12 @@ class PurahPadRuntime:
                 updates["follow_link"] = merged_prefs["followLink"]
             if "showHeroPath" in merged_prefs:
                 updates["show_heros_path"] = merged_prefs["showHeroPath"]
+
+            if self.on_host_config_change and any(k in _HOST_PREF_KEYS for k in incoming):
+                try:
+                    self.on_host_config_change(merged_prefs)
+                except Exception:
+                    pass
 
         cfg = save_settings(updates) if updates else load_settings()
         rebuilding = False
@@ -422,27 +468,57 @@ class PurahPadRuntime:
         return None
 
     def _poll_loop(self) -> None:
-        tick = 0
         was_live_ready = False
+        last_heavy_ts = 0.0
+        last_lang_ts = time.monotonic()
+        last_emit_ts = 0.0
+        last_live_key: Any = None
         while not self.stop_event.is_set():
-            self._load_static_caches()
-            with self._static_lock:
-                map_data = self.map_data
-                quests_data = self.quests_data
-                catalog_data = self.catalog_data
+            t0 = time.monotonic()
+            do_heavy = (t0 - last_heavy_ts) >= 1.0
+            save_changed = False
 
-            save_changed = self._refresh_save_if_needed(map_data, quests_data, catalog_data)
+            if do_heavy:
+                last_heavy_ts = t0
+                self._load_static_caches()
+                with self._static_lock:
+                    map_data = self.map_data
+                    quests_data = self.quests_data
+                    catalog_data = self.catalog_data
+                save_changed = self._refresh_save_if_needed(map_data, quests_data, catalog_data)
+            else:
+                with self._static_lock:
+                    map_data = self.map_data
+                    quests_data = self.quests_data
+                    catalog_data = self.catalog_data
+
             live_pose = self._live_reader.read_live_pose()
 
             if live_pose is not None and live_pose.get("status") == "ready":
                 trail = self._live_reader.get_session_trail()
                 live_pose["trailTail"] = trail[-25:] if trail else []
-                with self._sse_cond:
-                    self._latest_live = live_pose
-                    self._live_seq += 1
-                    self._sse_cond.notify_all()
+                pl = live_pose.get("player") or {}
+                live_key = (
+                    pl.get("pos"),
+                    pl.get("heading"),
+                    pl.get("layer"),
+                    pl.get("life"),
+                    pl.get("rupees"),
+                    pl.get("poes"),
+                    pl.get("ability"),
+                    live_pose.get("pauseMenu"),
+                    len((live_pose.get("map") or {}).get("pins") or ()),
+                    len((live_pose.get("map") or {}).get("stamps") or ()),
+                )
+                if live_key != last_live_key or (t0 - last_emit_ts) >= 0.5:
+                    last_live_key = live_key
+                    last_emit_ts = t0
+                    with self._sse_cond:
+                        self._latest_live = live_pose
+                        self._live_seq += 1
+                        self._sse_cond.notify_all()
 
-                if not was_live_ready or tick % 10 == 0 or save_changed:
+                if not was_live_ready or do_heavy or save_changed:
                     guids = self._save_reader.guids if self._save_reader else set()
                     album = read_album_photos(self.get_album_dir(), self._save_reader)
                     snap = self._live_reader.read_full_snapshot(
@@ -464,10 +540,11 @@ class PurahPadRuntime:
                         changed = (
                             self._latest_live.get("mode") != fallback_live.get("mode")
                             or save_changed
-                            or tick % 10 == 0
+                            or (t0 - last_emit_ts) >= 1.0
                         )
                         self._latest_live = fallback_live
                         if changed:
+                            last_emit_ts = t0
                             self._live_seq += 1
                             self._sse_cond.notify_all()
                     if self._save_snapshot_cache is not None:
@@ -488,13 +565,15 @@ class PurahPadRuntime:
                     }
                     with self._sse_cond:
                         self._latest_live = offline
-                        if tick % 10 == 0:
+                        if (t0 - last_emit_ts) >= 1.0:
+                            last_emit_ts = t0
                             self._live_seq += 1
                             self._sse_cond.notify_all()
                     with self._state_lock:
                         self._latest_snapshot = offline
 
-            if tick > 0 and tick % 100 == 0 and self.lang_setting == "auto":
+            if (t0 - last_lang_ts) >= 10.0 and self.lang_setting == "auto":
+                last_lang_ts = t0
                 if asset_builder.get_build_status().get("state") != "building":
                     eff_lang, src = detect_game_language(self.game_dir)
                     self.lang_source = src
@@ -502,8 +581,12 @@ class PurahPadRuntime:
                         self.lang = eff_lang
                         self.trigger_rebuild()
 
-            tick += 1
-            self.stop_event.wait(0.1)
+            if live_pose is not None and live_pose.get("status") == "ready":
+                target_dt = (1.0 / 30.0) if self.live_fps == 30 else ((1.0 / 60.0) if self.live_fps == 60 else 0.004)
+            else:
+                target_dt = 0.2
+            wait_s = max(0.001, target_dt - (time.monotonic() - t0))
+            self.stop_event.wait(wait_s)
 
     def get_status(self) -> dict[str, Any]:
         with self._state_lock:
@@ -764,6 +847,21 @@ class PurahPadHTTPHandler(BaseHTTPRequestHandler):
                 return
             res = self.runtime.update_settings(body)
             self._send_json(200, res)
+            return
+        if path == "/api/host/action":
+            body = self._read_json_body()
+            if body is None:
+                self._send_json(400, {"error": "Invalid JSON"})
+                return
+            action = str(body.get("action") or "")
+            if action not in ("toggle_overlay", "minimize", "maximize", "close", "focus_game"):
+                self._send_json(400, {"error": "Invalid host action"})
+                return
+            if self.runtime.on_host_action:
+                self.runtime.on_host_action(action)
+                self._send_json(200, {"ok": True, "action": action})
+            else:
+                self._send_json(200, {"ok": False, "native": False, "action": action})
             return
         self._send_json(404, {"error": "Rota não encontrada"})
 

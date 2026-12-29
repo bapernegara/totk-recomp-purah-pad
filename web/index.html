@@ -4,7 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Purah Pad — Tears of the Kingdom</title>
-  <link rel="stylesheet" href="/style.css?v=5" />
+  <link rel="icon" href="/purah.ico" type="image/x-icon" />
+  <link rel="stylesheet" href="/style.css?v=7" />
 </head>
 <body>
   <!-- Overlay de extração inicial do RomFS -->
@@ -61,6 +62,12 @@
         <span id="hud-coords" class="hud-chip coords" title="Link's Position (X, Z, Y)" data-i18n-title="hud.coordsTitle">X: — Z: —</span>
       </div>
       <button id="btn-settings" class="icon-btn" title="Info, Language &amp; Cache" data-i18n-title="hud.settingsTitle">⚙</button>
+      <div id="native-win-controls" class="native-win-controls hidden">
+        <button id="btn-win-overlay" class="win-ctrl-btn win-overlay-btn" title="Toggle Overlay Mode" data-i18n-title="win.overlayTitle">⧉</button>
+        <button id="btn-win-min" class="win-ctrl-btn" title="Minimize" data-i18n-title="win.minTitle">−</button>
+        <button id="btn-win-max" class="win-ctrl-btn" title="Maximize" data-i18n-title="win.maxTitle">□</button>
+        <button id="btn-win-close" class="win-ctrl-btn win-close-btn" title="Close" data-i18n-title="win.closeTitle">×</button>
+      </div>
     </div>
   </header>
 
@@ -136,6 +143,7 @@
         </div>
       </aside>
 
+      <div id="sidebar-backdrop" class="sidebar-backdrop hidden"></div>
       <div id="map-stage" class="map-stage">
         <canvas id="map-canvas"></canvas>
 
@@ -238,20 +246,118 @@
     </section>
   </main>
 
+  <!-- Barra de prompts do controle (Gamepad) -->
+  <div id="gamepad-bar" class="gamepad-bar hidden" aria-hidden="true"></div>
+
   <!-- Modal de Configurações & Cache -->
   <div id="settings-modal" class="overlay hidden">
-    <div class="modal-card">
+    <div class="modal-card modal-scrollable">
       <div class="modal-head">
         <h3 data-i18n="settings.title">Purah Pad — Status &amp; System</h3>
         <button id="btn-close-settings" class="icon-btn">✕</button>
       </div>
-      <div class="form-group" style="margin-bottom:14px">
-        <label for="sel-lang" data-i18n="settings.langLabel">Language (Syncs with Game)</label>
-        <select id="sel-lang" class="form-control"></select>
-        <div id="settings-lang-hint" class="muted" style="font-size:11px;margin-top:5px"></div>
+
+      <div class="settings-group">
+        <div class="settings-group-title" data-i18n="settings.grpGeneral">General &amp; Language</div>
+        <div class="form-group">
+          <label for="sel-lang" data-i18n="settings.langLabel">Language (Syncs with Game)</label>
+          <select id="sel-lang" class="form-control"></select>
+          <div id="settings-lang-hint" class="muted" style="font-size:11px;margin-top:5px"></div>
+        </div>
       </div>
+
+      <div class="settings-group">
+        <div class="settings-group-title" data-i18n="settings.grpPerf">Performance &amp; Display</div>
+        <div class="settings-grid-2">
+          <div class="form-group">
+            <label for="sel-live-fps" data-i18n="settings.liveFpsLabel">Link / Map Update Rate</label>
+            <select id="sel-live-fps" class="form-control">
+              <option value="30" data-i18n="settings.fps30">30 FPS (Minimum)</option>
+              <option value="60" data-i18n="settings.fps60">60 FPS (Smooth)</option>
+              <option value="0" data-i18n="settings.fpsUnlocked">Unlocked (Max)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="sel-ui-scale" data-i18n="settings.uiScaleLabel">UI Scale (Small Screens / Touch)</label>
+            <select id="sel-ui-scale" class="form-control">
+              <option value="auto" data-i18n="settings.scaleAuto">Auto</option>
+              <option value="80">80%</option>
+              <option value="90">90%</option>
+              <option value="100">100%</option>
+              <option value="115">115%</option>
+              <option value="125">125%</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group" style="margin-top:8px">
+          <label for="sel-display-mode" data-i18n="settings.displayModeLabel">Display Mode</label>
+          <select id="sel-display-mode" class="form-control">
+            <option value="window" data-i18n="settings.modeWindow">Dedicated Window (Monitor 2 / Multi-Screen)</option>
+            <option value="overlay" data-i18n="settings.modeOverlay">Single-Screen Overlay (Over Game)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="settings-group">
+        <div class="settings-group-title" data-i18n="settings.grpOverlay">Overlay &amp; Controller</div>
+        <div class="settings-grid-2">
+          <div class="form-group">
+            <label for="sel-overlay-layout" data-i18n="settings.ovLayoutLabel">Overlay Layout</label>
+            <select id="sel-overlay-layout" class="form-control">
+              <option value="fullscreen" data-i18n="settings.ovFullscreen">Fullscreen Translucent</option>
+              <option value="hud_corner" data-i18n="settings.ovHudCorner">Corner Mini-Map HUD</option>
+              <option value="side_panel" data-i18n="settings.ovSidePanel">Side Panel</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="sel-overlay-corner" data-i18n="settings.ovCornerLabel">HUD Corner / Side</label>
+            <select id="sel-overlay-corner" class="form-control">
+              <option value="top-right" data-i18n="settings.cornerTR">Top Right</option>
+              <option value="top-left" data-i18n="settings.cornerTL">Top Left</option>
+              <option value="bottom-right" data-i18n="settings.cornerBR">Bottom Right</option>
+              <option value="bottom-left" data-i18n="settings.cornerBL">Bottom Left</option>
+            </select>
+          </div>
+        </div>
+        <div class="settings-grid-2" style="margin-top:8px">
+          <div class="form-group">
+            <label for="sel-overlay-size" data-i18n="settings.ovSizeLabel">HUD Size</label>
+            <select id="sel-overlay-size" class="form-control">
+              <option value="small" data-i18n="settings.sizeSmall">Small</option>
+              <option value="medium" data-i18n="settings.sizeMedium">Medium</option>
+              <option value="large" data-i18n="settings.sizeLarge">Large</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="rng-overlay-opacity"><span data-i18n="settings.ovOpacityLabel">Opacity</span>: <strong id="val-overlay-opacity">92%</strong></label>
+            <input type="range" id="rng-overlay-opacity" class="assist-slider" min="30" max="100" step="2" value="92" style="margin-top:8px" />
+          </div>
+        </div>
+        <div class="settings-grid-2" style="margin-top:8px">
+          <div class="form-group">
+            <label data-i18n="settings.ovHotkeyLabel">Keyboard Toggle Shortcut</label>
+            <button type="button" id="btn-record-hotkey" class="form-control hotkey-btn">F9</button>
+          </div>
+          <div class="form-group">
+            <label for="sel-overlay-gp" data-i18n="settings.ovGpComboLabel">Controller Toggle Combo</label>
+            <select id="sel-overlay-gp" class="form-control">
+              <option value="lb_back">LB + Back / View</option>
+              <option value="l3_r3">L3 + R3</option>
+              <option value="lb_rb_back">LB + RB + Back</option>
+              <option value="back_start">Back + Start</option>
+              <option value="none" data-i18n="settings.gpNone">Disabled</option>
+            </select>
+          </div>
+        </div>
+        <div class="settings-checks">
+          <label class="mini-check"><input type="checkbox" id="chk-overlay-passive" checked /> <span data-i18n="settings.ovPassiveLabel">Show click-through mini-map HUD when overlay is closed</span></label>
+          <label class="mini-check"><input type="checkbox" id="chk-gp-prompts" checked /> <span data-i18n="settings.gpPromptsLabel">Show controller button prompts</span></label>
+        </div>
+      </div>
+
       <div id="settings-info" class="settings-info"></div>
       <div class="modal-actions">
+        <button id="btn-toggle-overlay-now" class="btn" data-i18n="settings.toggleOverlayBtn">Test Overlay</button>
         <button id="btn-rebuild-cache" class="btn btn-gold" data-i18n="settings.rebuildBtn">Rebuild RomFS Cache</button>
         <button id="btn-close-settings-2" class="btn" data-i18n="settings.closeBtn">Close</button>
       </div>
@@ -267,8 +373,9 @@
     </div>
   </div>
 
-  <script src="/i18n.js?v=5"></script>
-  <script src="/map.js?v=6"></script>
-  <script src="/app.js?v=6"></script>
+  <script src="/i18n.js?v=7"></script>
+  <script src="/map.js?v=7"></script>
+  <script src="/gamepad.js?v=7"></script>
+  <script src="/app.js?v=7"></script>
 </body>
 </html>
