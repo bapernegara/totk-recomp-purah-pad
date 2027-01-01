@@ -2687,7 +2687,13 @@
           } catch (_) {}
         }, 10000);
         document.addEventListener("visibilitychange", () => {
-          if (!document.hidden && state.bootComplete) {
+          if (document.hidden) {
+            scheduleStreamPause();
+            return;
+          }
+          cancelStreamPause();
+          if (state.bootComplete) {
+            if (!streamEs) connectStream();
             refreshSnapshot();
             ensureHudLoop();
           }
@@ -2710,9 +2716,50 @@
     }
   }
 
+  let streamEs = null;
+  let streamReconnectTimer = null;
+  let streamHideTimer = null;
+  let streamBackoffMs = 0;
+
+  function closeStream() {
+    if (streamReconnectTimer) {
+      clearTimeout(streamReconnectTimer);
+      streamReconnectTimer = null;
+    }
+    if (streamEs) {
+      streamEs.close();
+      streamEs = null;
+    }
+  }
+
+  function scheduleStreamPause() {
+    if (streamHideTimer || !streamEs) return;
+    streamHideTimer = setTimeout(() => {
+      streamHideTimer = null;
+      if (document.hidden) closeStream();
+    }, 5000);
+  }
+
+  function cancelStreamPause() {
+    if (streamHideTimer) {
+      clearTimeout(streamHideTimer);
+      streamHideTimer = null;
+    }
+  }
+
   function connectStream() {
+    if (streamEs || document.hidden) return;
+    if (streamReconnectTimer) {
+      clearTimeout(streamReconnectTimer);
+      streamReconnectTimer = null;
+    }
     const es = new EventSource("/api/stream");
+    streamEs = es;
+    es.onopen = () => {
+      streamBackoffMs = 0;
+    };
     es.onmessage = (ev) => {
+      streamBackoffMs = 0;
       try {
         const live = JSON.parse(ev.data);
         state.live = live;
@@ -2727,7 +2774,13 @@
     };
     es.onerror = () => {
       es.close();
-      setTimeout(connectStream, 1500);
+      if (streamEs === es) streamEs = null;
+      if (document.hidden) return;
+      streamBackoffMs = streamBackoffMs ? Math.min(streamBackoffMs * 2, 15000) : 1000;
+      streamReconnectTimer = setTimeout(() => {
+        streamReconnectTimer = null;
+        connectStream();
+      }, streamBackoffMs);
     };
   }
 

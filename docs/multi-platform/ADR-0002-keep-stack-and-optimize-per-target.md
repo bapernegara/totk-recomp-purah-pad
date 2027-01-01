@@ -1,6 +1,6 @@
 # ADR-0002: Pertahankan Stack Saat Ini dan Optimasi per Target Platform
 
-* **Status:** Proposed
+* **Status:** Accepted
 * **Deciders:** bapernegara, Agent
 * **Date:** 2027-01-02
 

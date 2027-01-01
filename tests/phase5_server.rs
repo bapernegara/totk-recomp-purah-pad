@@ -59,6 +59,11 @@ async fn server_routes_markers_settings_sse_csrf_and_gzip() {
     )
     .unwrap();
     fs::write(
+        root.join("web/manifest.webmanifest"),
+        r#"{"name":"Purah Pad"}"#,
+    )
+    .unwrap();
+    fs::write(
         root.join("cache/meta.json"),
         json!({"cache_version": 5, "game_version": "1.4.3", "lang": "USen"}).to_string(),
     )
@@ -187,6 +192,21 @@ async fn server_routes_markers_settings_sse_csrf_and_gzip() {
         ),
     );
     assert!(web_304.starts_with("HTTP/1.1 304"));
+
+    let mf = http_raw(
+        port,
+        &format!(
+            "GET /manifest.webmanifest HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    let (mf_hdr, _) = split_response(&mf);
+    assert!(mf_hdr.starts_with("HTTP/1.1 200"));
+    assert!(
+        mf_hdr
+            .to_ascii_lowercase()
+            .contains("content-type: application/manifest+json"),
+        "expected manifest+json MIME type, got: {mf_hdr}"
+    );
 
     // 3. Cross-origin CSRF POST rejected with 403
     let csrf_body = r#"{"title":"hack","x":0,"z":0}"#;

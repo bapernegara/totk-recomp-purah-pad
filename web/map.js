@@ -113,6 +113,7 @@ window.PurahMap = (function () {
       this.hitItems = [];
 
       this.tileCache = new Map();
+      this.maxTileCache = 320;
       this.iconCache = new Map();
       this.maskCache = new Map();
       this._revealCanvas = document.createElement("canvas");
@@ -374,7 +375,7 @@ window.PurahMap = (function () {
     _resize() {
       const parent = this.canvas.parentElement;
       if (!parent) return;
-      const dpr = window.devicePixelRatio || 1;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const w = parent.clientWidth || 800;
       const h = parent.clientHeight || 600;
       this.w = w;
@@ -506,7 +507,7 @@ window.PurahMap = (function () {
 
     renderMiniMap(canvas, optsOrZoom = 0.34) {
       if (!canvas) return;
-      const dpr = window.devicePixelRatio || 1;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const cw = canvas.clientWidth || 220;
       const ch = canvas.clientHeight || 220;
       const pw = Math.round(cw * dpr);
@@ -732,18 +733,32 @@ window.PurahMap = (function () {
     _getTile(layer, lod, col, row) {
       const key = `${layer}/${lod}/${col}/${row}`;
       let entry = this.tileCache.get(key);
-      if (!entry) {
-        const img = new Image();
-        entry = { img, state: "loading" };
-        img.onload = () => {
-          entry.state = "ok";
-          this.dirty = true;
-        };
-        img.onerror = () => {
-          entry.state = "err";
-        };
-        img.src = `/api/tile/${layer}/${lod}/${col}/${row}.png`;
+      if (entry) {
+        // Refresh LRU order on cache hit so actively viewed tiles stay resident.
+        this.tileCache.delete(key);
         this.tileCache.set(key, entry);
+        return entry;
+      }
+      const img = new Image();
+      entry = { img, state: "loading" };
+      img.onload = () => {
+        entry.state = "ok";
+        this.dirty = true;
+      };
+      img.onerror = () => {
+        entry.state = "err";
+      };
+      img.src = `/api/tile/${layer}/${lod}/${col}/${row}.png`;
+      this.tileCache.set(key, entry);
+      if (this.tileCache.size > this.maxTileCache) {
+        const oldestKey = this.tileCache.keys().next().value;
+        const oldest = this.tileCache.get(oldestKey);
+        this.tileCache.delete(oldestKey);
+        if (oldest && oldest.img) {
+          oldest.img.onload = null;
+          oldest.img.onerror = null;
+          oldest.img.src = "";
+        }
       }
       return entry;
     }

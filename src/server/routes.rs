@@ -775,6 +775,7 @@ async fn get_web_static(
                 "js" => ("application/javascript; charset=utf-8", true),
                 "css" => ("text/css; charset=utf-8", true),
                 "json" => ("application/json; charset=utf-8", true),
+                "webmanifest" => ("application/manifest+json; charset=utf-8", true),
                 "svg" => ("image/svg+xml", true),
                 "png" => ("image/png", false),
                 "jpg" | "jpeg" => ("image/jpeg", false),

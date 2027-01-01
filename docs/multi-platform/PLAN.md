@@ -27,46 +27,45 @@ Temuan langsung dari codebase pada commit `ae580b0`:
 
 ## 2. Rencana Implementasi Bertahap
 
-### Fase 1 — Mobile/iOS & Canvas Essentials *(Prioritas Tertinggi, Risiko Rendah)*
+### Fase 1 — Mobile/iOS & Canvas Essentials *(Selesai)*
 **Target file:** `web/map.js`, `web/index.html`, `web/style.css`, `web/manifest.webmanifest`, `src/server/routes.rs`
 
-- [ ] **Cap DPR `<= 2`** di `web/map.js` (kedua lokasi canvas utama dan `renderMiniMap`).
-- [ ] **Perbarui `<head>` di `web/index.html`:**
+- [x] **Cap DPR `<= 2`** di `web/map.js` (kedua lokasi canvas utama dan `renderMiniMap`).
+- [x] **Perbarui `<head>` di `web/index.html`:**
   - `viewport-fit=cover` pada `<meta name="viewport">`.
   - `<meta name="theme-color">`, `<meta name="mobile-web-app-capable">`, `<meta name="apple-mobile-web-app-capable">`, dan `<link rel="manifest" href="/manifest.webmanifest">`.
-  - Sediakan ikon valid (inline SVG favicon atau file ikon di `web/`) untuk menghilangkan 404 `/purah.ico`.
-- [ ] **Tambah `web/manifest.webmanifest`** (display `standalone`, warna tema gelap Purah Pad) dan **tambahkan MIME `"webmanifest" => ("application/manifest+json; charset=utf-8", true)`** di `get_web_static` ([src/server/routes.rs](../../src/server/routes.rs#L771-L781)).
-- [ ] **Perbaiki CSS mobile di `web/style.css`:**
-  - Gunakan `100vh` diikuti fallback modern `100dvh` pada `#app-main` / shell.
-  - Terapkan `env(safe-area-inset-top/right/bottom/left)` pada header, drawer, dan toolbar.
+  - Ikon inline SVG favicon (mengganti `/purah.ico` yang tidak ada di `web/`).
+- [x] **Tambah `web/manifest.webmanifest`** (display `standalone`, warna tema gelap Purah Pad, ikon inline SVG) dan **tambahkan MIME `"webmanifest" => ("application/manifest+json; charset=utf-8", true)`** di `get_web_static` ([src/server/routes.rs](../../src/server/routes.rs#L771-L781)).
+- [x] **Perbaiki CSS mobile di `web/style.css`:**
+  - Gunakan `100vh` diikuti fallback modern `100dvh` pada `#app-main` (desktop & mobile) dan bottom-sheet `max-height: 54dvh`.
+  - Terapkan `env(safe-area-inset-top/right/bottom/left)` pada `#top-bar`, `#app-main`, dan mobile `.map-detail`/`.nearby-drawer`.
   - Tambahkan `overscroll-behavior: none` pada `html, body, #purah-shell`.
-- [ ] Bump query cache-bust (`?v=14`) di `web/index.html` untuk aset yang diubah.
+- [x] Bump query cache-bust (`?v=14`) di `web/index.html` untuk aset yang diubah.
 
 **Exit Gate Fase 1:** `node --check web/map.js web/app.js`, `./scripts/check.sh` lulus, dan tampilan tidak terpotong di viewport mobile/landscape/notch (Chrome DevTools & HP nyata bila tersedia).
 
 ---
 
-### Fase 2 — Efisiensi SSE & Siklus Hidup Tab
+### Fase 2 — Efisiensi SSE & Siklus Hidup Tab *(Selesai)*
 **Target file:** `src/server/sse.rs`, `web/app.js`, `tests/phase5_server.rs`
 
-- [ ] **SSE keepalive ringan di `src/server/sse.rs`:** kirim `Event::default().comment("ping")` saat interval keepalive tercapai tanpa perubahan state; tetap kirim payload penuh segera saat `rx.changed()` dan sekali saat koneksi awal (`sent_initial`).
-- [ ] **Pause & backoff `EventSource` di `web/app.js`:**
-  - Tutup koneksi SSE ketika `document.hidden === true` (opsional tunda singkat ~5s agar pindah tab cepat tidak memicu reconnect) dan sambungkan ulang segera pada `visibilitychange` (sekaligus sinkronisasi state).
-  - Terapkan exponential backoff sederhana pada `onerror` (mis. `1s → 2s → 4s → max 15s`, reset ke `0` saat `onmessage` berhasil).
-- [ ] **Tambahkan tes SSE di `tests/phase5_server.rs`** untuk memastikan koneksi awal menerima frame JSON dan keepalive tidak memutus stream.
+- [x] **SSE keepalive ringan di `src/server/sse.rs`:** kirim `Event::default().comment("ping")` setiap 15 detik saat idle (bukan full JSON payload tiap 1 detik); tetap kirim payload penuh segera saat `rx.changed()` dan sekali saat koneksi awal (`sent_initial`).
+- [x] **Pause & backoff `EventSource` di `web/app.js`:**
+  - Tutup koneksi SSE ketika `document.hidden === true` (tunda 5 detik agar pindah tab cepat tidak memicu reconnect) dan sambungkan ulang segera pada `visibilitychange`.
+  - Exponential backoff sederhana pada `onerror` (`1s → 2s → 4s → 8s → max 15s`, reset ke `0` saat `onopen`/`onmessage`).
+- [x] **Tambahkan tes SSE (`src/server/sse.rs`) dan `.webmanifest` (`tests/phase5_server.rs`)** untuk memastikan koneksi awal menerima frame JSON, keepalive hanya mengirim comment `ping`, dan manifest disajikan sebagai `application/manifest+json`.
 
 **Exit Gate Fase 2:** `./scripts/check.sh` lulus; pada browser idle/hidden tidak ada reconnect loop atau pengiriman full payload berulang tiap 1 detik.
 
 ---
 
-### Fase 3 — Edge Cases Memori, HTTP LAN & Low-FX
+### Fase 3 — Edge Cases Memori, HTTP LAN & Low-FX *(Selesai secara kode; tinggal uji manual HP/LAN)*
 **Target file:** `web/map.js`, `web/style.css`, `web/app.js`, `src/server/routes.rs` *(opsional)*
 
-- [ ] **LRU cache terbatas untuk `tileCache`** di `web/map.js` (mis. batas 256–384 tile, refresh urutan saat hit, hapus entri tertua dan kosongkan `img.src` saat eviction agar WebKit iOS melepas buffer bitmap).
-- [ ] **Mode Low-FX untuk `backdrop-filter`:** tambahkan aturan `@media (prefers-reduced-transparency: reduce)` (dan/atau toggle CSS ringan) di `web/style.css` agar GPU iGPU/handheld/WebView tidak terbebani blur.
-- [ ] **Audit API *secure context* di HTTP LAN:**
-  - Verifikasi fallback copy `#hud-coords` ([web/app.js](../../web/app.js#L1289-L1302)) di Android/iOS HTTP LAN.
-  - Jika nanti menambahkan Wake Lock (`navigator.wakeLock`), bungkus dengan feature-detection `window.isSecureContext` + `try/catch` tanpa spam console error.
+- [x] **LRU cache terbatas untuk `tileCache`** di `web/map.js` (`maxTileCache = 320`, refresh urutan saat hit, hapus entri tertua dan kosongkan `onload`/`onerror`/`img.src` saat eviction agar WebKit iOS melepas buffer bitmap).
+- [x] **Mode Low-FX untuk `backdrop-filter`:** tambahkan `@media (prefers-reduced-transparency: reduce)` di `web/style.css` untuk mematikan blur dan memakai background solid `var(--bg-elev)`.
+- [x] **Audit API *secure context* di HTTP LAN:**
+  - Fallback copy `#hud-coords` (`document.execCommand("copy")`) sudah tersedia di [web/app.js](../../web/app.js#L1289-L1302); tidak ditemukan pemakaian `navigator.wakeLock` atau Service Worker tanpa guard.
 - [ ] *(Opsional)* **Header cache aset `/api/tile` & `/api/icon`:** tambahkan query versi cache (`CACHE_VERSION`) atau `ETag` jika perlu `immutable`; selama masih `max-age=86400`, hindari memaksa browser cache file yang bisa berubah saat rebuild bahasa/overlay.
 
 **Exit Gate Fase 3:** Memory tab Safari/Chrome stabil setelah pan/zoom panjang melintasi 3 layer (`sky`, `surface`, `depths`); tidak ada console error di akses `http://<ip-lan>`.

@@ -14,7 +14,7 @@ use futures_core::Stream;
 use tokio::sync::watch;
 use tokio::time::{Interval, MissedTickBehavior, interval};
 
-const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(1);
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
 
 /// Broadcasts pre-serialized JSON live state frames to `/api/stream` subscribers.
 #[derive(Clone)]
@@ -68,10 +68,9 @@ impl Stream for WatchSseStream {
             return Poll::Ready(Some(Ok(Event::default().data(payload.as_str()))));
         }
 
-        // Poll keepalive timer first so clients get a periodic full payload every 1s.
+        // Send a lightweight SSE comment ping when idle so mobile clients don't receive redundant JSON.
         if self.tick.poll_tick(cx).is_ready() {
-            let payload = (*self.rx.borrow_and_update()).clone();
-            return Poll::Ready(Some(Ok(Event::default().data(payload.as_str()))));
+            return Poll::Ready(Some(Ok(Event::default().comment("ping"))));
         }
 
         if self.wait_fut.is_none() {
@@ -91,5 +90,45 @@ impl Stream for WatchSseStream {
             }
             Poll::Pending => Poll::Pending,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::future::poll_fn;
+
+    #[tokio::test]
+    async fn keepalive_emits_ping_comment_instead_of_full_payload() {
+        let hub = SseHub::new(r#"{"mode":"live"}"#.into());
+        let mut tick = interval(Duration::from_millis(15));
+        tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut stream = WatchSseStream {
+            rx: hub.tx.subscribe(),
+            tick,
+            sent_initial: false,
+            wait_fut: None,
+        };
+
+        let first = poll_fn(|cx| Pin::new(&mut stream).poll_next(cx))
+            .await
+            .unwrap()
+            .unwrap();
+        let first_dbg = format!("{first:?}");
+        assert!(
+            first_dbg.contains(r#"{\"mode\":\"live\"}"#)
+                || first_dbg.contains(r#"{"mode":"live"}"#),
+            "initial frame should contain JSON payload: {first_dbg}"
+        );
+
+        let ping = poll_fn(|cx| Pin::new(&mut stream).poll_next(cx))
+            .await
+            .unwrap()
+            .unwrap();
+        let ping_dbg = format!("{ping:?}");
+        assert!(
+            ping_dbg.contains("ping") && !ping_dbg.contains("mode"),
+            "keepalive should emit comment ping without full JSON: {ping_dbg}"
+        );
     }
 }
