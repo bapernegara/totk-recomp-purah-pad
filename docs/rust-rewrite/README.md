@@ -42,7 +42,7 @@ Setiap fase dijalankan berurutan dengan siklus ketat:
 | **Fase 3** | `src/assets/` (`CACHE_VERSION=5`, overview & on-demand tiles, icons, masks, `map_data`, `entities`, `quests`, `catalog`, heightmap `.bhtmp`) dengan `rayon`. | Diff struktural seluruh JSON cache vs Python; toleransi piksel tiles/masks `delta <= 1`, icons/borders PSNR/MAE; benchmark build. | **Selesai (2.50s vs 14.86s)** |
 | **Fase 4** | `src/memory/` (trait `ProcessMemory`, `linux.rs` `process_vm_readv/writev` + pinned `--launch` PID, `control_socket.rs` persistent TCP, `GameDataMgr` + `.bss` scanner + `GUARD_SHA256_V143`, stub `windows.rs`). | Port 15/15 test `tests/test_linux_memory.py` + test reconnect control socket, torn-snapshot guard, finite/bounds write guard, `SpecialPower` dinamis. | **Selesai** |
 | **Fase 5** | `src/server/` (`axum`, 19 route HTTP, SSE `watch`, state machine `live`/`title`/`save`/`offline`, polling adaptif, anti-CSRF & LAN write guard, CLI `clap`, `--launch`). | Integration test 19 endpoint & SSE + smoke test UI `web/` dengan cache & save asli. | **Selesai** |
-| **Fase 6** | Integrasi `launch-linux.sh` (deteksi binary Rust), panduan build/run Rust, dan verifikasi end-to-end in-game oleh user. | `cargo test`, `clippy`, `fmt` lulus; verifikasi in-game selesai sebelum cleanup Python opsional. | **Selesai (menunggu uji in-game)** |
+| **Fase 6** | Integrasi `launch-linux.sh` (deteksi binary Rust), panduan build/run Rust, fix SSE `send_replace()`, dan merge PR #1 ke `fork/main`. | `cargo test`, `clippy`, `fmt` lulus; PR #1 merged (`a1b62fb`); verifikasi in-game selesai sebelum cleanup Python opsional. | **Merged di `fork/main` (menunggu uji in-game)** |
 
 ## Build & Jalankan Versi Rust (Linux)
 

@@ -78,9 +78,17 @@ On Linux/POSIX, Purah Pad runs as a local/LAN companion server and spawns `totk`
 ```bash
 ./launch-linux.sh /path/to/totk
 ```
-- On first run, `launch-linux.sh` automatically creates `.venv` and installs `requirements.txt`.
+- If a compiled Rust binary is present (`./purah-pad` or `target/release/purah-pad`), `launch-linux.sh` automatically uses it; otherwise it creates `.venv`, installs `requirements.txt`, and falls back to Python.
+- Force a backend with `PURAH_PAD_BACKEND=rust` or `PURAH_PAD_BACKEND=python`.
 - If you place this folder inside your game directory (e.g. `/path/to/totk/PurahPad/`), you can run `./launch-linux.sh` with no arguments (auto-detects `../totk`).
-- You can also set `TOTK_GAME_DIR=/path/to/totk` or pass extra `server.py` flags.
+- You can also set `TOTK_GAME_DIR=/path/to/totk` or pass extra backend flags.
+
+**Rust Backend (optional, Linux):**
+```bash
+cargo build --release
+./launch-linux.sh /path/to/totk
+```
+Supports `totk.ini` `[mods]` RomFS overlays (disable with `--no-mod-overlays`), `profile/quicksave/`, persistent control socket, and LAN read-only memory protection (opt in with `--lan-allow-writes`). See [docs/rust-rewrite/README.md](docs/rust-rewrite/README.md) for architecture and details.
 
 **Manual Setup:**
 1. Enable `control = 7777` in your game's `totk.ini` (optional; used for fallback when attaching to an already-running `totk`).
