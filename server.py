@@ -662,6 +662,9 @@ class PurahPadRuntime:
                     if snap and snap.get("status") == "ready":
                         with self._state_lock:
                             self._latest_snapshot = snap
+                    elif self._save_snapshot_cache is not None:
+                        with self._state_lock:
+                            self._latest_snapshot = dict(self._save_snapshot_cache)
                 was_live_ready = True
             else:
                 was_live_ready = False

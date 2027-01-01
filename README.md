@@ -71,6 +71,26 @@ O mod já inclui o **runtime oficial do Python 3.12 embutido de forma 100% stand
 4. *(Optional)* If you closed the Purah Pad window while playing, double-click `PurahPad\Iniciar Purah Pad.bat` to reopen it cleanly without restarting the game.
    - Troubleshooting logs are written to `PurahPad\data\purah_pad.log`.
 
+### Linux Companion Server (Experimental)
+On Linux/POSIX, Purah Pad runs as a local/LAN web server using TotK Recomp's built-in read-only control socket (`control = 7777` in `totk.ini`, or the `TOTK_CONTROL` env var):
+
+1. Enable `control = 7777` in your game's `totk.ini` (or via the in-game **F1 menu → Game → "Connection for map apps"**).
+2. Install Python dependencies (`pillow`, `zstandard`, `texture2ddecoder`):
+   ```bash
+   python3 -m venv .venv
+   .venv/bin/pip install -r requirements.txt
+   ```
+3. Build the local asset cache from your `romfs/` (first run, ~15–25s):
+   ```bash
+   .venv/bin/python asset_builder.py --game-dir /path/to/totk
+   ```
+4. Start the server (add `--lan` to access from a phone/tablet on your Wi-Fi):
+   ```bash
+   .venv/bin/python server.py --lan --game-dir /path/to/totk
+   ```
+
+**Current Linux limitations:** Live pose (position, heading, layer, session trail) comes from the control socket; HUD fields, inventory, quests, and map pins/stamps come from your latest save file. Editing pins/stamps in game memory and the native `winmm.dll` / WebView2 overlay remain Windows-only.
+
 ---
 
 ## Building from Source / Compilando a partir do Código-Fonte
