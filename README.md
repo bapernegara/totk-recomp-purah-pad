@@ -92,6 +92,10 @@ On Linux/POSIX, Purah Pad runs as a local/LAN web server using TotK Recomp's bui
    ```bash
    .venv/bin/python server.py --launch --lan --game-dir /path/to/totk
    ```
+   Or use the helper script:
+   ```bash
+   ./launch-linux.sh /path/to/totk
+   ```
 
 **Current Linux limitations:** When attaching to an already-running `totk` with default `ptrace_scope=1`, Purah Pad falls back automatically to the read-only control socket (live pose + save HUD/inventory; pin/stamp writes require `--launch`). The native `winmm.dll` / WebView2 overlay remains Windows-only.
 
