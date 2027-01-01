@@ -17,6 +17,10 @@ name = "purah-pad"
 path = "src/main.rs"
 
 [dependencies]
+axum = "0.8"
+clap = { version = "4", features = ["derive", "env"] }
+flate2 = "1"
+futures-core = "0.3"
 image = { version = "0.25", default-features = false, features = ["png"] }
 rayon = "1"
 serde = { version = "1", features = ["derive"] }
@@ -24,6 +28,9 @@ serde_json = "1"
 sha2 = "0.11"
 texture2ddecoder = "0.1"
 thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal", "fs"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 zstd = "0.14"
 
 [target.'cfg(unix)'.dependencies]

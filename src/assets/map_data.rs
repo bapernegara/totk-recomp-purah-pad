@@ -602,11 +602,7 @@ pub type ChestDropsMap = HashMap<String, Vec<Value>>;
 pub type MapBuildOutput = (Value, Value, ChestDropsMap);
 type GiverQuestEntry = (String, Vec<[f64; 3]>);
 
-fn nearest_point(
-    points: &[[f64; 3]],
-    target: [f64; 3],
-    within: Option<f64>,
-) -> Option<&[f64; 3]> {
+fn nearest_point(points: &[[f64; 3]], target: [f64; 3], within: Option<f64>) -> Option<&[f64; 3]> {
     let best = points
         .iter()
         .min_by(|a, b| dist3(**a, target).total_cmp(&dist3(**b, target)))?;
