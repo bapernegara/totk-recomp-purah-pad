@@ -1,0 +1,45 @@
+# Rencana Rewrite Rust — `totk-recomp-purah-pad`
+
+Dokumentasi perencanaan, arsitektur, dan keputusan teknis untuk menulis ulang backend `totk-recomp-purah-pad` dari Python ke **Rust** di branch `feat/rust-rewrite` (remote `fork` saja).
+
+## Batasan & Aturan Kerja
+
+- **Branch & remote:** Seluruh pekerjaan dilakukan di branch baru (`feat/rust-rewrite`) dan hanya di-push ke `fork` (`bapernegara/totk-recomp-purah-pad`). **Jangan** push atau membuka PR ke `origin` (`raseruda/totk-recomp-purah-pad`).
+- **Branch yang dilindungi:** **Jangan** sentuh atau hapus `fix/dynamic-pouch-slots` (PR upstream #4).
+- **Direktori read-only:** `/mnt/nvme/games/totk` dan `totk-recomp-builder` bersifat **read-only**.
+- **Paritas & transisi aman:** Kode Python **tidak dihapus** sebelum versi Rust lolos uji paritas dan terverifikasi in-game. Frontend [`web/`](../../web) dipertahankan utuh tanpa perubahan wajib.
+- **Lisensi:** Tetap **MIT** ([`LICENSE`](../../LICENSE)). Hindari dependency copyleft (mis. `roead` yang berlisensi `GPL-3.0-or-later`).
+
+## Indeks Dokumentasi
+
+| Dokumen | Isi |
+| :--- | :--- |
+| [ARCHITECTURE.md](./ARCHITECTURE.md) | Arsitektur target, struktur modul, crate stack, kontrak 19 endpoint HTTP + SSE, kompatibilitas resmi `totk-pc-recomp`, keamanan live memory/LAN, dan bug Python yang diperbaiki. |
+| [ADR-0001-rust-rewrite-decisions.md](./ADR-0001-rust-rewrite-decisions.md) | Keputusan arsitektur utama beserta konteks, opsi yang dipertimbangkan, dan konsekuensinya. |
+
+## Alur Pengembangan Agentik
+
+Setiap fase dijalankan berurutan dengan siklus ketat:
+
+1. **Kontrak & fixture dulu:** Kunci perilaku Python saat ini (unit test / golden JSON / sample save) sebelum mengimplementasikan modul Rust.
+2. **Implementasi minimal:** Bangun modul sesederhana mungkin sesuai spesifikasi; hindari abstraksi spekulatif.
+3. **Verify gate otomatis:** Wajib lulus sebelum lanjut ke fase berikutnya:
+   - `cargo fmt --check`
+   - `cargo clippy --all-targets -- -D warnings`
+   - `cargo test` (unit + integration + parity tests)
+   - Uji Python baseline tetap hijau: `.venv/bin/python -m unittest discover -s tests -v`
+4. **Commit kecil & terfokus** per fase di branch `feat/rust-rewrite` pada remote `fork`.
+5. **Konfirmasi akhir manual:** Verifikasi in-game oleh pemilik repo sebelum mempertimbangkan penghapusan kode Python.
+
+## Peta Fase & Status
+
+| Fase | Lingkup | Kriteria Selesai (Exit Gate) | Status |
+| :--- | :--- | :--- | :--- |
+| **Docs** | Dokumentasi rencana, arsitektur, dan ADR-0001. | Review & persetujuan dokumentasi. | **Selesai (review)** |
+| **Fase 0** | Scaffolding `Cargo.toml`, `rustfmt`/`clippy`, `src/lib.rs`, `src/main.rs`, serta skrip capture golden output Python (disimpan di folder temp, tidak di-commit). | `cargo check`, `clippy`, `test` berjalan; baseline Python 15/15 OK. | Belum dimulai |
+| **Fase 1** | `src/config/` (`totk.ini`, bahasa, `settings.json`, save/quicksave) & `src/formats/` (`mmh3`, `SARC`, `BYML`, `MSBT`, `BNTX`, `Romfs` + `ZsDic` + overlay `[mods]`). | Parity test parser terhadap aset `/mnt/nvme/games/totk` (BNTX `max delta <= 1`). | Belum dimulai |
+| **Fase 2** | `src/save/` (`progress.sav`, `footprint.sav`, `album/`, Kleene 3-valued `BoolExp` VM, evaluasi POI/quest/archive, dynamic pouch slots). | Exact structural JSON equality vs `save_reader.py` + test edge case (`round_ties_even`, NaN/Inf, sign-magnitude, warp split). | Belum dimulai |
+| **Fase 3** | `src/assets/` (`CACHE_VERSION=5`, overview & on-demand tiles, icons, masks, `map_data`, `entities`, `quests`, `catalog`, heightmap `.bhtmp`) dengan `rayon`. | Diff struktural seluruh JSON cache vs Python; toleransi piksel tiles/masks `delta <= 1`, icons/borders PSNR/MAE; benchmark build. | Belum dimulai |
+| **Fase 4** | `src/memory/` (trait `ProcessMemory`, `linux.rs` `process_vm_readv/writev` + pinned `--launch` PID, `control_socket.rs` persistent TCP, `GameDataMgr` + `.bss` scanner + `GUARD_SHA256_V143`, stub `windows.rs`). | Port 15/15 test `tests/test_linux_memory.py` + test reconnect control socket, torn-snapshot guard, finite/bounds write guard, `SpecialPower` dinamis. | Belum dimulai |
+| **Fase 5** | `src/server/` (`axum`, 19 route HTTP, SSE `watch`, state machine `live`/`title`/`save`/`offline`, polling adaptif, anti-CSRF & LAN write guard, CLI `clap`, `--launch`). | Integration test 19 endpoint & SSE + smoke test UI `web/` dengan cache & save asli. | Belum dimulai |
+| **Fase 6** | Integrasi `launch-linux.sh` (deteksi binary Rust), panduan build/run Rust, dan verifikasi end-to-end in-game oleh user. | `cargo test`, `clippy`, `fmt` lulus; verifikasi in-game selesai sebelum cleanup Python opsional. | Belum dimulai |
