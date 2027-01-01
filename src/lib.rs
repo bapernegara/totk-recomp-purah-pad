@@ -10,6 +10,7 @@
 pub mod assets;
 pub mod config;
 pub mod formats;
+pub mod memory;
 pub mod save;
 
 /// Cache schema version matching Python `config.CACHE_VERSION`.
