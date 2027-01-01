@@ -46,18 +46,42 @@ pub struct ServerConfig {
     pub pinned_pid: Option<u32>,
 }
 
-/// Pre-loaded static JSON cache entry with pre-compressed gzip payload.
+/// Pre-loaded static JSON cache entry with pre-compressed gzip payload and ETag.
 #[derive(Clone)]
 pub struct StaticJsonEntry {
     pub raw: Bytes,
     pub gzip: Bytes,
+    pub etag: String,
+}
+
+impl StaticJsonEntry {
+    pub fn from_raw(raw: Vec<u8>) -> Self {
+        let etag = compute_etag(&raw);
+        let gzip = Bytes::from(gzip_bytes(&raw));
+        Self {
+            raw: Bytes::from(raw),
+            gzip,
+            etag,
+        }
+    }
+}
+
+/// Cached static web asset served from memory, invalidated on mtime/size change.
+#[derive(Clone)]
+pub struct WebAssetEntry {
+    pub mtime: Option<SystemTime>,
+    pub len: u64,
+    pub raw: Bytes,
+    pub gzip: Option<Bytes>,
+    pub etag: String,
+    pub content_type: &'static str,
 }
 
 #[derive(Default)]
 pub struct StaticCaches {
-    pub map_data: Option<Value>,
-    pub quests_data: Option<Value>,
-    pub catalog_data: Option<Value>,
+    pub map_data: Option<Arc<Value>>,
+    pub quests_data: Option<Arc<Value>>,
+    pub catalog_data: Option<Arc<Value>>,
     pub meta_json: Option<Value>,
     pub entries: std::collections::HashMap<String, StaticJsonEntry>,
 }
@@ -68,7 +92,9 @@ pub struct SaveState {
     pub profile_dir: Option<PathBuf>,
     pub mtime: Option<SystemTime>,
     pub reader: Option<SaveProgressReader>,
-    pub snapshot_cache: Option<Value>,
+    pub guids: Option<Arc<std::collections::HashSet<String>>>,
+    pub snapshot_cache: Option<Arc<Value>>,
+    pub snapshot_entry: Option<StaticJsonEntry>,
     pub fp_mtime: Option<SystemTime>,
     pub fp_cache: Option<Value>,
 }
@@ -107,8 +133,10 @@ pub struct AppState {
     pub save: RwLock<SaveState>,
     pub romfs: RwLock<RomfsHandle>,
     pub latest_live: RwLock<Value>,
-    pub latest_snapshot: RwLock<Value>,
+    pub latest_snapshot: RwLock<StaticJsonEntry>,
+    pub web_cache: RwLock<std::collections::HashMap<PathBuf, WebAssetEntry>>,
     pub markers: Mutex<Vec<Value>>,
+    pub markers_io: tokio::sync::Mutex<()>,
     pub building: Mutex<bool>,
 }
 
@@ -132,7 +160,16 @@ fn detect_lan_url(port: u16) -> Option<String> {
     Some(format!("http://{ip}:{port}"))
 }
 
-fn gzip_bytes(raw: &[u8]) -> Vec<u8> {
+pub(crate) fn compute_etag(bytes: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("\"{}-{hash:016x}\"", bytes.len())
+}
+
+pub(crate) fn gzip_bytes(raw: &[u8]) -> Vec<u8> {
     let mut enc = GzEncoder::new(Vec::new(), Compression::new(5));
     let _ = enc.write_all(raw);
     enc.finish().unwrap_or_default()
@@ -182,6 +219,8 @@ impl AppState {
         };
 
         let offline = offline_payload();
+        let offline_raw = serde_json::to_vec(&offline).unwrap_or_default();
+        let offline_entry = StaticJsonEntry::from_raw(offline_raw);
         let sse = SseHub::new(serde_json::to_string(&offline).unwrap_or_default());
         let markers = load_markers_file(&markers_path);
         let memory = LiveMemoryManager::new(Some(cfg.game_dir.clone()), cfg.pinned_pid);
@@ -206,9 +245,11 @@ impl AppState {
             statics: RwLock::new(StaticCaches::default()),
             save: RwLock::new(SaveState::default()),
             romfs: RwLock::new(RomfsHandle::default()),
-            latest_live: RwLock::new(offline.clone()),
-            latest_snapshot: RwLock::new(offline),
+            latest_live: RwLock::new(offline),
+            latest_snapshot: RwLock::new(offline_entry),
+            web_cache: RwLock::new(std::collections::HashMap::new()),
             markers: Mutex::new(markers),
+            markers_io: tokio::sync::Mutex::new(()),
             building: Mutex::new(false),
         });
 
@@ -372,21 +413,15 @@ impl AppState {
             ("entities", &self.paths.entities_path),
         ] {
             if let Ok(raw) = fs::read(path) {
-                let gz = gzip_bytes(&raw);
                 if name == "map_data" {
-                    sc.map_data = serde_json::from_slice(&raw).ok();
+                    sc.map_data = serde_json::from_slice::<Value>(&raw).ok().map(Arc::new);
                 } else if name == "quests" {
-                    sc.quests_data = serde_json::from_slice(&raw).ok();
+                    sc.quests_data = serde_json::from_slice::<Value>(&raw).ok().map(Arc::new);
                 } else if name == "catalog" {
-                    sc.catalog_data = serde_json::from_slice(&raw).ok();
+                    sc.catalog_data = serde_json::from_slice::<Value>(&raw).ok().map(Arc::new);
                 }
-                sc.entries.insert(
-                    name.to_string(),
-                    StaticJsonEntry {
-                        raw: Bytes::from(raw),
-                        gzip: Bytes::from(gz),
-                    },
-                );
+                sc.entries
+                    .insert(name.to_string(), StaticJsonEntry::from_raw(raw));
             }
         }
         let ready = sc.meta_json.is_some() && sc.entries.contains_key("map_data");
@@ -442,19 +477,26 @@ impl AppState {
             .and_then(|sd| SaveProgressReader::open(&sd.join("progress.sav")).ok());
         let snapshot_cache = reader.as_ref().map(|r| {
             r.build_full_snapshot(
-                map_data.as_ref(),
-                quests_data.as_ref(),
-                catalog_data.as_ref(),
+                map_data.as_deref(),
+                quests_data.as_deref(),
+                catalog_data.as_deref(),
                 album_dir.as_deref(),
             )
         });
+        let snapshot_entry = snapshot_cache
+            .as_ref()
+            .and_then(|s| serde_json::to_vec(s).ok())
+            .map(StaticJsonEntry::from_raw);
+        let guids = reader.as_ref().map(|r| Arc::new(r.guids.clone()));
 
         let mut sv = self.save.write().unwrap();
         sv.slot_dir = loc.slot_dir;
         sv.profile_dir = loc.profile_uid_dir;
         sv.mtime = loc.mtime;
         sv.reader = reader;
-        sv.snapshot_cache = snapshot_cache;
+        sv.guids = guids;
+        sv.snapshot_cache = snapshot_cache.map(Arc::new);
+        sv.snapshot_entry = snapshot_entry;
         true
     }
 
@@ -542,6 +584,23 @@ impl AppState {
         self.sse.publish(serialized);
     }
 
+    fn store_snapshot_value(&self, snap: &Value) {
+        let Ok(raw) = serde_json::to_vec(snap) else {
+            return;
+        };
+        if self.latest_snapshot.read().unwrap().raw.as_ref() == raw.as_slice() {
+            return;
+        }
+        *self.latest_snapshot.write().unwrap() = StaticJsonEntry::from_raw(raw);
+    }
+
+    fn store_snapshot_entry(&self, entry: StaticJsonEntry) {
+        if self.latest_snapshot.read().unwrap().raw == entry.raw {
+            return;
+        }
+        *self.latest_snapshot.write().unwrap() = entry;
+    }
+
     /// Background polling loop driving the `live`/`title`/`save`/`offline` state machine.
     pub async fn run_poll_loop(self: Arc<Self>, mut shutdown_rx: watch::Receiver<bool>) {
         let mut ps = PollTickState {
@@ -549,6 +608,7 @@ impl AppState {
             last_lang_check: Instant::now(),
             last_emit: Instant::now() - Duration::from_secs(10),
             last_state_key: String::new(),
+            last_snapshot_key: String::new(),
             was_ready_live: false,
         };
 
@@ -639,7 +699,7 @@ impl AppState {
                     };
                     let (guids, album, save_fallback) = {
                         let sv = self.save.read().unwrap();
-                        let g = sv.reader.as_ref().map(|r| r.guids.clone());
+                        let g = sv.guids.clone();
                         let a = sv
                             .snapshot_cache
                             .as_ref()
@@ -647,20 +707,23 @@ impl AppState {
                         (g, a, sv.snapshot_cache.clone())
                     };
                     if let Some(snap) = self.memory.read_full_snapshot(
-                        md.as_ref(),
-                        qd.as_ref(),
-                        cd.as_ref(),
-                        guids.as_ref(),
+                        md.as_deref(),
+                        qd.as_deref(),
+                        cd.as_deref(),
+                        guids.as_deref(),
                         album.as_ref(),
                     ) && snap.get("status").and_then(Value::as_str) == Some("ready")
                     {
-                        *self.latest_snapshot.write().unwrap() = snap;
-                    } else if let Some(mut fb) = save_fallback {
+                        self.store_snapshot_value(&snap);
+                        ps.last_snapshot_key.clear();
+                    } else if let Some(fb_arc) = save_fallback {
+                        let mut fb = (*fb_arc).clone();
                         if let Some(p) = lp.get("player") {
                             fb["player"] = p.clone();
                         }
                         fb["mode"] = Value::String("live".into());
-                        *self.latest_snapshot.write().unwrap() = fb;
+                        self.store_snapshot_value(&fb);
+                        ps.last_snapshot_key.clear();
                     }
                 }
                 ps.was_ready_live = true;
@@ -700,11 +763,16 @@ impl AppState {
                         "map": {"pins": [], "stamps": []},
                     })
                 };
-                if let Some(mut sc) = sv.snapshot_cache.clone() {
+                let snap_key = format!("title|{gstat}|{pid}|{:?}", sv.mtime);
+                if snap_key != ps.last_snapshot_key
+                    && let Some(ref sc_arc) = sv.snapshot_cache
+                {
+                    let mut sc = (**sc_arc).clone();
                     sc["mode"] = Value::String("title".into());
                     sc["gameStatus"] = Value::String(gstat.clone());
                     sc["pid"] = pid;
-                    *self.latest_snapshot.write().unwrap() = sc;
+                    self.store_snapshot_value(&sc);
+                    ps.last_snapshot_key = snap_key;
                 }
                 let sk = format!("title|{gstat}|{save_changed}");
                 (title_live, sk, Duration::from_secs(1))
@@ -714,14 +782,21 @@ impl AppState {
             let sv = self.save.read().unwrap();
             if let Some(ref r) = sv.reader {
                 let sl = r.build_live_pose();
-                if let Some(ref sc) = sv.snapshot_cache {
-                    *self.latest_snapshot.write().unwrap() = sc.clone();
+                let snap_key = format!("save|{:?}", sv.mtime);
+                if snap_key != ps.last_snapshot_key
+                    && let Some(ref entry) = sv.snapshot_entry
+                {
+                    self.store_snapshot_entry(entry.clone());
+                    ps.last_snapshot_key = snap_key.clone();
                 }
-                let sk = format!("save|{:?}", sv.mtime);
+                let sk = snap_key;
                 (sl, sk, Duration::from_secs(1))
             } else {
                 let off = offline_payload();
-                *self.latest_snapshot.write().unwrap() = off.clone();
+                if ps.last_snapshot_key != "offline" {
+                    self.store_snapshot_value(&off);
+                    ps.last_snapshot_key = "offline".into();
+                }
                 (off, "offline".into(), Duration::from_secs(1))
             }
         };
@@ -804,6 +879,7 @@ struct PollTickState {
     last_lang_check: Instant,
     last_emit: Instant,
     last_state_key: String,
+    last_snapshot_key: String,
     was_ready_live: bool,
 }
 

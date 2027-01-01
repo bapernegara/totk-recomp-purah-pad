@@ -16,9 +16,10 @@ use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde_json::{Value, json};
 
-use super::AppState;
-use super::save_markers_atomic;
 use super::security::{MAX_MARKERS, is_write_allowed, json_error, parse_finite_coord};
+use super::{
+    AppState, StaticJsonEntry, WebAssetEntry, compute_etag, gzip_bytes, save_markers_atomic,
+};
 use crate::assets::icons::{get_mask_path, get_or_decode_icon, is_safe_asset_name};
 use crate::assets::tiles::{TileCoord, get_or_decode_tile};
 use crate::memory::MemoryError;
@@ -103,9 +104,9 @@ async fn get_live(State(state): State<Arc<AppState>>) -> Response {
     no_store_json(StatusCode::OK, val)
 }
 
-async fn get_snapshot(State(state): State<Arc<AppState>>) -> Response {
-    let val = state.latest_snapshot.read().unwrap().clone();
-    no_store_json(StatusCode::OK, val)
+async fn get_snapshot(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let entry = state.latest_snapshot.read().unwrap().clone();
+    serve_preencoded_json(&headers, &entry, "no-cache")
 }
 
 async fn get_stream(State(state): State<Arc<AppState>>) -> impl IntoResponse {
@@ -168,30 +169,34 @@ async fn post_marker(State(state): State<Arc<AppState>>, body: Bytes) -> Respons
         .collect();
     let layer = normalize_marker_layer(map.get("layer").and_then(Value::as_str));
 
-    let mut guard = state.markers.lock().unwrap();
-    if guard.len() >= MAX_MARKERS {
-        return json_error(StatusCode::BAD_REQUEST, "Maximum marker limit reached");
-    }
-    let mut id = format!("m_{}_{}", now, MARKER_SEQ.fetch_add(1, Ordering::Relaxed));
-    while guard
-        .iter()
-        .any(|m| m.get("id").and_then(Value::as_str) == Some(&id))
-    {
-        id = format!("m_{}_{}", now, MARKER_SEQ.fetch_add(1, Ordering::Relaxed));
-    }
-    let marker = json!({
-        "id": id,
-        "title": title,
-        "note": note,
-        "icon": icon,
-        "color": color,
-        "layer": layer,
-        "x": x,
-        "z": z,
-        "createdAt": now,
-    });
-    guard.push(marker.clone());
-    let _ = save_markers_atomic(&state.markers_path, &guard);
+    let (marker, snapshot) = {
+        let mut guard = state.markers.lock().unwrap();
+        if guard.len() >= MAX_MARKERS {
+            return json_error(StatusCode::BAD_REQUEST, "Maximum marker limit reached");
+        }
+        let mut id = format!("m_{}_{}", now, MARKER_SEQ.fetch_add(1, Ordering::Relaxed));
+        while guard
+            .iter()
+            .any(|m| m.get("id").and_then(Value::as_str) == Some(&id))
+        {
+            id = format!("m_{}_{}", now, MARKER_SEQ.fetch_add(1, Ordering::Relaxed));
+        }
+        let marker = json!({
+            "id": id,
+            "title": title,
+            "note": note,
+            "icon": icon,
+            "color": color,
+            "layer": layer,
+            "x": x,
+            "z": z,
+            "createdAt": now,
+        });
+        guard.push(marker.clone());
+        let snapshot = guard.clone();
+        (marker, snapshot)
+    };
+    persist_markers_async(&state, snapshot).await;
     no_store_json(StatusCode::CREATED, marker)
 }
 
@@ -207,51 +212,55 @@ async fn put_marker(
         Ok(m) => m,
         Err(r) => return r,
     };
-    let mut guard = state.markers.lock().unwrap();
-    let Some(entry) = guard
-        .iter_mut()
-        .find(|m| m.get("id").and_then(Value::as_str) == Some(id.as_str()))
-    else {
-        return json_error(StatusCode::NOT_FOUND, "Marker not found");
+    let (updated, snapshot) = {
+        let mut guard = state.markers.lock().unwrap();
+        let Some(entry) = guard
+            .iter_mut()
+            .find(|m| m.get("id").and_then(Value::as_str) == Some(id.as_str()))
+        else {
+            return json_error(StatusCode::NOT_FOUND, "Marker not found");
+        };
+        if let Some(obj) = entry.as_object_mut() {
+            if let Some(v) = map.get("title").and_then(Value::as_str) {
+                obj.insert("title".into(), Value::String(v.chars().take(80).collect()));
+            }
+            if let Some(v) = map.get("note").and_then(Value::as_str) {
+                obj.insert("note".into(), Value::String(v.chars().take(1000).collect()));
+            }
+            if let Some(v) = map.get("icon").and_then(Value::as_str) {
+                obj.insert("icon".into(), Value::String(v.chars().take(32).collect()));
+            }
+            if let Some(v) = map.get("color").and_then(Value::as_str) {
+                obj.insert("color".into(), Value::String(v.chars().take(16).collect()));
+            }
+            if let Some(v) = map.get("layer").and_then(Value::as_str) {
+                obj.insert(
+                    "layer".into(),
+                    Value::String(normalize_marker_layer(Some(v)).into()),
+                );
+            }
+            if map.contains_key("x") {
+                match parse_finite_coord(map.get("x"), None) {
+                    Ok(x) => {
+                        obj.insert("x".into(), Value::from(x));
+                    }
+                    Err(e) => return json_error(StatusCode::BAD_REQUEST, e),
+                }
+            }
+            if map.contains_key("z") {
+                match parse_finite_coord(map.get("z"), None) {
+                    Ok(z) => {
+                        obj.insert("z".into(), Value::from(z));
+                    }
+                    Err(e) => return json_error(StatusCode::BAD_REQUEST, e),
+                }
+            }
+        }
+        let updated = entry.clone();
+        let snapshot = guard.clone();
+        (updated, snapshot)
     };
-    if let Some(obj) = entry.as_object_mut() {
-        if let Some(v) = map.get("title").and_then(Value::as_str) {
-            obj.insert("title".into(), Value::String(v.chars().take(80).collect()));
-        }
-        if let Some(v) = map.get("note").and_then(Value::as_str) {
-            obj.insert("note".into(), Value::String(v.chars().take(1000).collect()));
-        }
-        if let Some(v) = map.get("icon").and_then(Value::as_str) {
-            obj.insert("icon".into(), Value::String(v.chars().take(32).collect()));
-        }
-        if let Some(v) = map.get("color").and_then(Value::as_str) {
-            obj.insert("color".into(), Value::String(v.chars().take(16).collect()));
-        }
-        if let Some(v) = map.get("layer").and_then(Value::as_str) {
-            obj.insert(
-                "layer".into(),
-                Value::String(normalize_marker_layer(Some(v)).into()),
-            );
-        }
-        if map.contains_key("x") {
-            match parse_finite_coord(map.get("x"), None) {
-                Ok(x) => {
-                    obj.insert("x".into(), Value::from(x));
-                }
-                Err(e) => return json_error(StatusCode::BAD_REQUEST, e),
-            }
-        }
-        if map.contains_key("z") {
-            match parse_finite_coord(map.get("z"), None) {
-                Ok(z) => {
-                    obj.insert("z".into(), Value::from(z));
-                }
-                Err(e) => return json_error(StatusCode::BAD_REQUEST, e),
-            }
-        }
-    }
-    let updated = entry.clone();
-    let _ = save_markers_atomic(&state.markers_path, &guard);
+    persist_markers_async(&state, snapshot).await;
     no_store_json(StatusCode::OK, updated)
 }
 
@@ -262,14 +271,23 @@ async fn delete_marker(
     if !is_valid_marker_id(&id) {
         return json_error(StatusCode::NOT_FOUND, "Marker not found");
     }
-    let mut guard = state.markers.lock().unwrap();
-    let before = guard.len();
-    guard.retain(|m| m.get("id").and_then(Value::as_str) != Some(id.as_str()));
-    if guard.len() == before {
-        return json_error(StatusCode::NOT_FOUND, "Marker not found");
-    }
-    let _ = save_markers_atomic(&state.markers_path, &guard);
+    let snapshot = {
+        let mut guard = state.markers.lock().unwrap();
+        let before = guard.len();
+        guard.retain(|m| m.get("id").and_then(Value::as_str) != Some(id.as_str()));
+        if guard.len() == before {
+            return json_error(StatusCode::NOT_FOUND, "Marker not found");
+        }
+        guard.clone()
+    };
+    persist_markers_async(&state, snapshot).await;
     no_store_json(StatusCode::OK, json!({"deleted": id}))
+}
+
+async fn persist_markers_async(state: &Arc<AppState>, snapshot: Vec<Value>) {
+    let _io = state.markers_io.lock().await;
+    let path = state.markers_path.clone();
+    let _ = tokio::task::spawn_blocking(move || save_markers_atomic(&path, &snapshot)).await;
 }
 
 fn map_mem_err(err: MemoryError) -> Response {
@@ -504,6 +522,58 @@ fn accepts_gzip(headers: &HeaderMap) -> bool {
     false
 }
 
+fn etag_matches(headers: &HeaderMap, etag: &str) -> bool {
+    let Some(raw) = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return false;
+    };
+    raw.split(',').any(|cand| {
+        let c = cand.trim();
+        let c = c.strip_prefix("W/").unwrap_or(c);
+        c == "*" || c == etag
+    })
+}
+
+fn serve_preencoded_json(
+    headers: &HeaderMap,
+    entry: &StaticJsonEntry,
+    cache_ctrl: &'static str,
+) -> Response {
+    if etag_matches(headers, &entry.etag) {
+        let mut r = StatusCode::NOT_MODIFIED.into_response();
+        r.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static(cache_ctrl));
+        r.headers_mut()
+            .insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+        if let Ok(ev) = HeaderValue::from_str(&entry.etag) {
+            r.headers_mut().insert(header::ETAG, ev);
+        }
+        return r;
+    }
+    let mut resp = if accepts_gzip(headers) {
+        let mut r = entry.gzip.clone().into_response();
+        r.headers_mut()
+            .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        r
+    } else {
+        entry.raw.clone().into_response()
+    };
+    resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static(cache_ctrl));
+    resp.headers_mut()
+        .insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+    if let Ok(ev) = HeaderValue::from_str(&entry.etag) {
+        resp.headers_mut().insert(header::ETAG, ev);
+    }
+    resp
+}
+
 async fn get_static_json(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -522,21 +592,7 @@ async fn get_static_json(
             json!({"error": "Cache still preparing"}),
         );
     };
-    let mut resp = if accepts_gzip(&headers) {
-        let mut r = entry.gzip.into_response();
-        r.headers_mut()
-            .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
-        r
-    } else {
-        entry.raw.into_response()
-    };
-    resp.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/json; charset=utf-8"),
-    );
-    resp.headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-    resp
+    serve_preencoded_json(&headers, &entry, "no-cache")
 }
 
 async fn serve_file_bytes(
@@ -670,7 +726,11 @@ async fn get_album_photo(
     serve_file_bytes(&target, "image/jpeg", "public, max-age=3600").await
 }
 
-async fn get_web_static(State(state): State<Arc<AppState>>, uri: Uri) -> Response {
+async fn get_web_static(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
     let raw_path = uri.path();
     if raw_path.starts_with("/api/") {
         return (StatusCode::NOT_FOUND, "Not found").into_response();
@@ -689,16 +749,94 @@ async fn get_web_static(State(state): State<Arc<AppState>>, uri: Uri) -> Respons
     if target.parent() != Some(canon_web.as_path()) || !target.is_file() {
         return (StatusCode::NOT_FOUND, "Not found").into_response();
     }
-    let ctype = match target.extension().and_then(|s| s.to_str()).unwrap_or("") {
-        "html" => "text/html; charset=utf-8",
-        "js" => "application/javascript; charset=utf-8",
-        "css" => "text/css; charset=utf-8",
-        "json" => "application/json; charset=utf-8",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "ico" => "image/x-icon",
-        "svg" => "image/svg+xml",
-        _ => "application/octet-stream",
+    let Ok(meta) = tokio::fs::metadata(&target).await else {
+        return (StatusCode::NOT_FOUND, "Not found").into_response();
     };
-    serve_file_bytes(&target, ctype, "no-cache").await
+    let mtime = meta.modified().ok();
+    let len = meta.len();
+
+    let cached = state
+        .web_cache
+        .read()
+        .unwrap()
+        .get(&target)
+        .filter(|e| e.mtime == mtime && e.len == len)
+        .cloned();
+
+    let entry = match cached {
+        Some(e) => e,
+        None => {
+            let Ok(raw_vec) = tokio::fs::read(&target).await else {
+                return (StatusCode::NOT_FOUND, "Not found").into_response();
+            };
+            let ext = target.extension().and_then(|s| s.to_str()).unwrap_or("");
+            let (content_type, compressible) = match ext {
+                "html" => ("text/html; charset=utf-8", true),
+                "js" => ("application/javascript; charset=utf-8", true),
+                "css" => ("text/css; charset=utf-8", true),
+                "json" => ("application/json; charset=utf-8", true),
+                "svg" => ("image/svg+xml", true),
+                "png" => ("image/png", false),
+                "jpg" | "jpeg" => ("image/jpeg", false),
+                "ico" => ("image/x-icon", false),
+                _ => ("application/octet-stream", false),
+            };
+            let etag = compute_etag(&raw_vec);
+            let gzip = if compressible && raw_vec.len() >= 1024 {
+                Some(Bytes::from(gzip_bytes(&raw_vec)))
+            } else {
+                None
+            };
+            let built = WebAssetEntry {
+                mtime,
+                len,
+                raw: Bytes::from(raw_vec),
+                gzip,
+                etag,
+                content_type,
+            };
+            state
+                .web_cache
+                .write()
+                .unwrap()
+                .insert(target, built.clone());
+            built
+        }
+    };
+
+    if etag_matches(&headers, &entry.etag) {
+        let mut r = StatusCode::NOT_MODIFIED.into_response();
+        r.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+        r.headers_mut()
+            .insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+        if let Ok(ev) = HeaderValue::from_str(&entry.etag) {
+            r.headers_mut().insert(header::ETAG, ev);
+        }
+        return r;
+    }
+
+    let use_gz = entry.gzip.is_some() && accepts_gzip(&headers);
+    let mut resp = if use_gz {
+        let mut r = entry.gzip.clone().unwrap().into_response();
+        r.headers_mut()
+            .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        r
+    } else {
+        entry.raw.clone().into_response()
+    };
+    resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static(entry.content_type),
+    );
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    if entry.gzip.is_some() {
+        resp.headers_mut()
+            .insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+    }
+    if let Ok(ev) = HeaderValue::from_str(&entry.etag) {
+        resp.headers_mut().insert(header::ETAG, ev);
+    }
+    resp
 }

@@ -112,6 +112,8 @@
   let prefsDirty = false;
   let viewSaveTimer = null;
   let gpCtrl = null;
+  let snapshotEtag = "";
+  let hudRafId = null;
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) =>
@@ -421,6 +423,7 @@
     const bd = $("sidebar-backdrop");
     if (bd) bd.classList.toggle("hidden", state.sidebarCollapsed || window.innerWidth > 860);
     mapCtrl._resize();
+    ensureHudLoop();
   }
 
   function postHostMsg(obj) {
@@ -2604,9 +2607,14 @@
     if (state.nearbyOpen) renderNearbyPanel();
   }
 
-  async function refreshSnapshot() {
+  async function refreshSnapshot(force = false) {
     try {
-      const snap = await apiJson("/api/snapshot");
+      const headers = !force && snapshotEtag ? { "If-None-Match": snapshotEtag } : undefined;
+      const res = await fetch("/api/snapshot", headers ? { headers } : undefined);
+      if (res.status === 304) return;
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      snapshotEtag = res.headers.get("ETag") || "";
+      const snap = await res.json();
       state.snapshot = snap;
       mapCtrl.setData({ snapshot: snap });
       renderHud(state.live || snap);
@@ -2657,8 +2665,11 @@
       }
       if (!state.pollTimersStarted) {
         state.pollTimersStarted = true;
-        setInterval(refreshSnapshot, 1800);
+        setInterval(() => {
+          if (!document.hidden) refreshSnapshot();
+        }, 1800);
         setInterval(async () => {
+          if (document.hidden) return;
           try {
             const st2 = await apiJson("/api/status");
             const b2 = st2.build || {};
@@ -2675,6 +2686,12 @@
             mapCtrl.setData({ footprint: state.footprint });
           } catch (_) {}
         }, 10000);
+        document.addEventListener("visibilitychange", () => {
+          if (!document.hidden && state.bootComplete) {
+            refreshSnapshot();
+            ensureHudLoop();
+          }
+        });
       }
       return;
     }
@@ -3362,8 +3379,25 @@
     requestAnimationFrame(() => syncOverlayRegionsToHost(true));
   };
 
-  // Loop dedicado do Mini-Mapa & Coords/Radar HUD independente (nunca buga fora da aba Mapa!)
+  // Loop dedicado do Mini-Mapa & Coords/Radar HUD independente (só roda quando necessário!)
+  function shouldRunHudLoop() {
+    if (document.hidden) return false;
+    if (window.__PURAH_NATIVE__ && state.effectiveMode === "overlay") return true;
+    const mmCard = $("hud-minimap-card");
+    if (mmCard && !mmCard.classList.contains("hidden")) return true;
+    const stCard = $("hud-status-card");
+    return Boolean(stCard && !stCard.classList.contains("hidden"));
+  }
+
+  function ensureHudLoop() {
+    if (hudRafId === null && shouldRunHudLoop()) {
+      hudRafId = requestAnimationFrame(tickHudLayer);
+    }
+  }
+
   function tickHudLayer() {
+    hudRafId = null;
+    if (document.hidden) return;
     const mmCard = $("hud-minimap-card");
     if (mmCard && !mmCard.classList.contains("hidden")) {
       mapCtrl.renderMiniMap($("hud-minimap-canvas"), {
@@ -3400,9 +3434,9 @@
       }
     }
     syncOverlayRegionsToHost(false);
-    requestAnimationFrame(tickHudLayer);
+    ensureHudLoop();
   }
-  requestAnimationFrame(tickHudLayer);
+  ensureHudLoop();
 
   // ---------------- Editor Visual de Overlay (Arrastar / Redimensionar / Controle) ----------------
   const OE_WIDGETS = ["panel", "minimap", "status", "toast"];

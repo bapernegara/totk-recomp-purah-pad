@@ -54,6 +54,11 @@ async fn server_routes_markers_settings_sse_csrf_and_gzip() {
     let root = unique_temp_dir("purah_srv_test");
     fs::write(root.join("web/index.html"), "<html>Purah</html>").unwrap();
     fs::write(
+        root.join("web/big.js"),
+        format!("console.log('{}');", "a".repeat(2048)),
+    )
+    .unwrap();
+    fs::write(
         root.join("cache/meta.json"),
         json!({"cache_version": 5, "game_version": "1.4.3", "lang": "USen"}).to_string(),
     )
@@ -130,6 +135,58 @@ async fn server_routes_markers_settings_sse_csrf_and_gzip() {
         serde_json::from_str::<Value>(ng_body).unwrap(),
         json!({"shrines": []})
     );
+
+    // 2b. /api/snapshot and static web assets ETag + 304 + gzip
+    let snap_resp = http_raw(
+        port,
+        &format!(
+            "GET /api/snapshot HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    let (snap_hdr, _) = split_response(&snap_resp);
+    assert!(snap_hdr.starts_with("HTTP/1.1 200"));
+    let snap_etag = snap_hdr
+        .lines()
+        .find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.trim().eq_ignore_ascii_case("etag").then(|| v.trim())
+        })
+        .expect("snapshot must include ETag");
+    let snap_304 = http_raw(
+        port,
+        &format!(
+            "GET /api/snapshot HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nIf-None-Match: {snap_etag}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert!(snap_304.starts_with("HTTP/1.1 304"));
+
+    let web_gz = http_raw(
+        port,
+        &format!(
+            "GET /big.js HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    let (web_hdr, _) = split_response(&web_gz);
+    assert!(web_hdr.starts_with("HTTP/1.1 200"));
+    assert!(
+        web_hdr
+            .to_ascii_lowercase()
+            .contains("content-encoding: gzip")
+    );
+    let web_etag = web_hdr
+        .lines()
+        .find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.trim().eq_ignore_ascii_case("etag").then(|| v.trim())
+        })
+        .expect("web asset must include ETag");
+    let web_304 = http_raw(
+        port,
+        &format!(
+            "GET /big.js HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nIf-None-Match: {web_etag}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert!(web_304.starts_with("HTTP/1.1 304"));
 
     // 3. Cross-origin CSRF POST rejected with 403
     let csrf_body = r#"{"title":"hack","x":0,"z":0}"#;
