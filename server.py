@@ -8,6 +8,7 @@ import math
 import mimetypes
 import re
 import socket
+import sys
 import threading
 import time
 import uuid
@@ -34,7 +35,10 @@ from config import (
     resolve_effective_language,
     save_settings,
 )
-from live_memory import LiveMemoryReader
+if sys.platform == "win32":
+    from live_memory import LiveMemoryReader
+else:
+    from linux_memory import LiveMemoryReader
 from save_reader import SaveProgressReader, read_album_photos, read_footprint_sav
 
 TILE_URL_RE = re.compile(r"^/api/tile/(surface|sky|depths|surface_fog|sky_fog)/([0-4])/(\d{1,2})/(\d{1,2})\.png$")
