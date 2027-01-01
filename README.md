@@ -88,8 +88,12 @@ On Linux/POSIX, Purah Pad runs as a local/LAN web server using TotK Recomp's bui
    ```bash
    .venv/bin/python server.py --lan --game-dir /path/to/totk
    ```
+   To enable **full live memory reading** (hearts, stamina, rupees, inventory, quests, pins/stamps between saves) without changing `ptrace_scope` or using root, pass `--launch` so Purah Pad spawns `totk` as a child process and closes automatically when you exit the game:
+   ```bash
+   .venv/bin/python server.py --launch --lan --game-dir /path/to/totk
+   ```
 
-**Current Linux limitations:** Live pose (position, heading, layer, session trail) comes from the control socket; HUD fields, inventory, quests, and map pins/stamps come from your latest save file. Editing pins/stamps in game memory and the native `winmm.dll` / WebView2 overlay remain Windows-only.
+**Current Linux limitations:** When attaching to an already-running `totk` with default `ptrace_scope=1`, Purah Pad falls back automatically to the control socket (live pose + save HUD/inventory). Editing pins/stamps in game memory and the native `winmm.dll` / WebView2 overlay remain Windows-only.
 
 ---
 

@@ -8,6 +8,7 @@ import math
 import mimetypes
 import re
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -1109,6 +1110,11 @@ def main() -> None:
     ap.add_argument("--lan", action="store_true", help="Escuta em 0.0.0.0 para celular/tablet na rede local")
     ap.add_argument("--game-dir", default=None)
     ap.add_argument("--rebuild", action="store_true")
+    ap.add_argument(
+        "--launch",
+        action="store_true",
+        help="Inicia o jogo como processo filho (permite leitura direta de memória no Linux com ptrace_scope=1)",
+    )
     args = ap.parse_args()
 
     srv, runtime = create_server(
@@ -1118,12 +1124,35 @@ def main() -> None:
         rebuild=args.rebuild,
     )
     print(f"Purah Pad ouvindo em http://127.0.0.1:{runtime.port}")
+    if runtime.lan_url:
+        print(f"LAN: {runtime.lan_url}")
+
+    game_proc: subprocess.Popen[bytes] | None = None
+    if args.launch:
+        exe_name = "totk.exe" if sys.platform == "win32" else "totk"
+        exe_path = runtime.game_dir / exe_name
+        if not exe_path.is_file():
+            runtime.stop_event.set()
+            srv.server_close()
+            raise SystemExit(f"Executável do jogo não encontrado: {exe_path}")
+        game_proc = subprocess.Popen([str(exe_path)], cwd=str(runtime.game_dir))
+        print(f"Iniciado {exe_path} (PID {game_proc.pid})")
+
+        def _watch_game(proc: subprocess.Popen[bytes]) -> None:
+            proc.wait()
+            runtime.stop_event.set()
+            srv.shutdown()
+
+        threading.Thread(target=_watch_game, args=(game_proc,), daemon=True).start()
+
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         runtime.stop_event.set()
+        if game_proc is not None and game_proc.poll() is None:
+            print(f"Purah Pad encerrado (jogo ainda em execução, PID {game_proc.pid})")
         srv.shutdown()
         srv.server_close()
 
