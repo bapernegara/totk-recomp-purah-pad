@@ -1,4 +1,4 @@
-"""POSIX live reader for Purah Pad: uses process_vm_readv when permitted, falling back to TOTK's control socket."""
+"""POSIX live reader/writer for Purah Pad: uses process_vm_readv/writev when permitted, falling back to TOTK's control socket."""
 from __future__ import annotations
 
 import ctypes
@@ -43,8 +43,7 @@ class _Iovec(ctypes.Structure):
 def _load_libc() -> ctypes.CDLL | None:
     try:
         libc = ctypes.CDLL("libc.so.6", use_errno=True)
-        fn = libc.process_vm_readv
-        fn.argtypes = [
+        argtypes = [
             ctypes.c_int,
             ctypes.POINTER(_Iovec),
             ctypes.c_ulong,
@@ -52,7 +51,13 @@ def _load_libc() -> ctypes.CDLL | None:
             ctypes.c_ulong,
             ctypes.c_ulong,
         ]
-        fn.restype = ctypes.c_ssize_t
+        read_fn = libc.process_vm_readv
+        read_fn.argtypes = argtypes
+        read_fn.restype = ctypes.c_ssize_t
+        if hasattr(libc, "process_vm_writev"):
+            write_fn = libc.process_vm_writev
+            write_fn.argtypes = argtypes
+            write_fn.restype = ctypes.c_ssize_t
         return libc
     except (OSError, AttributeError):
         return None
@@ -267,6 +272,30 @@ def read_process_bytes_linux(pid: int, addr: int, size: int) -> tuple[bytes | No
     return bytes(buf), 0
 
 
+def write_process_bytes_linux(pid: int, addr: int, data: bytes) -> tuple[bool, int]:
+    """Write memory to a Linux process via process_vm_writev; returns (ok, errno)."""
+    if (
+        _LIBC is None
+        or not hasattr(_LIBC, "process_vm_writev")
+        or pid <= 0
+        or addr < 0x10000
+        or addr > (1 << 47)
+        or not data
+    ):
+        return False, errno.EINVAL
+    size = len(data)
+    buf = (ctypes.c_ubyte * size).from_buffer_copy(data)
+    local_iov = _Iovec(ctypes.addressof(buf), size)
+    remote_iov = _Iovec(addr, size)
+    ctypes.set_errno(0)
+    nwritten = int(
+        _LIBC.process_vm_writev(pid, ctypes.byref(local_iov), 1, ctypes.byref(remote_iov), 1, 0)
+    )
+    if nwritten != size:
+        return False, ctypes.get_errno() or errno.EIO
+    return True, 0
+
+
 def parse_maps_bss_ranges(maps_text: str, main_base: int, main_size: int) -> list[tuple[int, int]]:
     """Parse /proc/<pid>/maps text for writable candidate .bss ranges of the main module."""
     start_bound = main_base + 0x2000000
@@ -373,7 +402,7 @@ class _DirectLinuxMemoryReader(_BaseLiveMemoryReader):
         self._denied_pid = None
         self.pid = pid
         self.handle = pid
-        self.can_write = False
+        self.can_write = _LIBC is not None and hasattr(_LIBC, "process_vm_writev")
         self.main_base = main_base
         self.bss_start = bss_start
         self.bss_end = bss_end
@@ -402,6 +431,15 @@ class _DirectLinuxMemoryReader(_BaseLiveMemoryReader):
         return None
 
     def _write_bytes(self, addr: int, data: bytes) -> bool:
+        if not self.pid or not self.can_write:
+            return False
+        ok, err = write_process_bytes_linux(self.pid, addr, data)
+        if ok:
+            return True
+        if err in (errno.EPERM, errno.EACCES):
+            self.can_write = False
+        elif err == errno.ESRCH:
+            self.close()
         return False
 
     def _iter_bss_ranges(self) -> list[tuple[int, int]]:
@@ -523,14 +561,22 @@ class LiveMemoryReader:
             return self._direct.read_full_snapshot(*args, **kwargs)
         return None
 
-    def set_game_pin(self, *args: Any, **kwargs: Any) -> ActionResult:
-        return {"ok": False, "error": "Pin editing on Linux is not yet implemented (read-only)"}
+    def set_game_pin(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        if _direct_memory_enabled() and self._direct._ensure_connected():
+            return self._direct.set_game_pin(*args, **kwargs)
+        raise RuntimeError("Pin editing on Linux requires direct memory access (start with --launch).")
 
-    def remove_game_pin(self, *args: Any, **kwargs: Any) -> ActionResult:
-        return {"ok": False, "error": "Pin editing on Linux is not yet implemented (read-only)"}
+    def remove_game_pin(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        if _direct_memory_enabled() and self._direct._ensure_connected():
+            return self._direct.remove_game_pin(*args, **kwargs)
+        raise RuntimeError("Pin editing on Linux requires direct memory access (start with --launch).")
 
-    def add_game_stamp(self, *args: Any, **kwargs: Any) -> ActionResult:
-        return {"ok": False, "error": "Stamp editing on Linux is not yet implemented (read-only)"}
+    def add_game_stamp(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        if _direct_memory_enabled() and self._direct._ensure_connected():
+            return self._direct.add_game_stamp(*args, **kwargs)
+        raise RuntimeError("Stamp editing on Linux requires direct memory access (start with --launch).")
 
-    def remove_game_stamp(self, *args: Any, **kwargs: Any) -> ActionResult:
-        return {"ok": False, "error": "Stamp editing on Linux is not yet implemented (read-only)"}
+    def remove_game_stamp(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        if _direct_memory_enabled() and self._direct._ensure_connected():
+            return self._direct.remove_game_stamp(*args, **kwargs)
+        raise RuntimeError("Stamp editing on Linux requires direct memory access (start with --launch).")

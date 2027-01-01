@@ -194,6 +194,44 @@ class TestDirectLinuxMemory(unittest.TestCase):
             self.assertIsNone(reader.pid)
             self.assertEqual(reader.live_layout, "linux-disabled")
 
+    def test_write_process_bytes_self(self) -> None:
+        buf = ctypes.create_string_buffer(b"0123456789abcdef")
+        addr = ctypes.addressof(buf)
+        ok, err = linux_memory.write_process_bytes_linux(os.getpid(), addr, b"PurahPadWriteOK!")
+        self.assertTrue(ok)
+        self.assertEqual(err, 0)
+        self.assertEqual(buf.raw[:16], b"PurahPadWriteOK!")
+
+    def test_write_bytes_disables_can_write_on_eperm(self) -> None:
+        direct = linux_memory._DirectLinuxMemoryReader()
+        direct.pid = 12345
+        direct.can_write = True
+        with mock.patch.object(linux_memory, "write_process_bytes_linux", return_value=(False, errno.EPERM)):
+            self.assertFalse(direct._write_bytes(0x7000000000, b"\x01\x02\x03\x04"))
+        self.assertFalse(direct.can_write)
+
+    def test_live_reader_delegates_pin_and_stamp_writes(self) -> None:
+        reader = linux_memory.LiveMemoryReader()
+        with mock.patch.dict(os.environ, {"TOTK_LINUX_MEMORY": "0"}, clear=True):
+            with self.assertRaises(RuntimeError):
+                reader.set_game_pin("Blue", 1.0, 2.0, "surface")
+        with (
+            mock.patch.dict(os.environ, {"TOTK_LINUX_MEMORY": "1"}, clear=True),
+            mock.patch.object(reader._direct, "_ensure_connected", return_value=True),
+            mock.patch.object(reader._direct, "set_game_pin", return_value={"slot": 0, "type": "Blue"}) as m_pin,
+            mock.patch.object(reader._direct, "remove_game_pin", return_value={"slot": 0, "removed": True}) as m_rpin,
+            mock.patch.object(reader._direct, "add_game_stamp", return_value={"slot": 1, "type": "Star"}) as m_st,
+            mock.patch.object(reader._direct, "remove_game_stamp", return_value={"slot": 1, "removed": True}) as m_rst,
+        ):
+            self.assertEqual(reader.set_game_pin("Blue", 1.0, 2.0, "surface")["slot"], 0)
+            self.assertEqual(reader.remove_game_pin(0)["removed"], True)
+            self.assertEqual(reader.add_game_stamp("Star", 3.0, 4.0, "surface")["slot"], 1)
+            self.assertEqual(reader.remove_game_stamp(1)["removed"], True)
+            m_pin.assert_called_once()
+            m_rpin.assert_called_once_with(0)
+            m_st.assert_called_once()
+            m_rst.assert_called_once_with(1)
+
 
 if __name__ == "__main__":
     unittest.main()
