@@ -7,6 +7,7 @@
 //! - Phase 4: `memory`
 //! - Phase 5: `server`
 
+pub mod assets;
 pub mod config;
 pub mod formats;
 pub mod save;
