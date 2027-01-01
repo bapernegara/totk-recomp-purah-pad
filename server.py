@@ -1124,8 +1124,9 @@ def main() -> None:
         rebuild=args.rebuild,
     )
     print(f"Purah Pad ouvindo em http://127.0.0.1:{runtime.port}")
-    if runtime.lan_url:
-        print(f"LAN: {runtime.lan_url}")
+    lan_url = runtime.get_status().get("lan_url")
+    if lan_url:
+        print(f"LAN: {lan_url}")
 
     game_proc: subprocess.Popen[bytes] | None = None
     if args.launch:
