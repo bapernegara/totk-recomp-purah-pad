@@ -59,3 +59,9 @@ Seluruh **Opsi A** dipilih karena memberikan keseimbangan terbaik antara keamana
 * Menulis parser `SARC`/`BYML`/`MSBT`/`BNTX` sendiri memerlukan perhatian ekstra pada edge case & parity test.
 * Pengguna yang biasa menaruh pin/stamp dari HP/tablet via `--lan` perlu menambahkan flag `--lan-allow-writes` secara sadar.
 * Implementasi penuh Windows (`ReadProcessMemory`/`WriteProcessMemory` & integrasi `purah_host.cpp`) ditunda ke iterasi terpisah yang bisa diuji di Windows.
+
+## Status Update (Pasca-Merge)
+
+* Seluruh fase rewrite telah di-merge ke `fork/main` (PR #1).
+* Setelah verifikasi paritas dan uji in-game, backend Python lama di root (`server.py`, `live_memory.py`, `save_reader.py`, `asset_builder.py`, `config.py`, `launcher.py`, `linux_memory.py`, `totk_formats.py`, `requirements.txt`, dan `tests/test_linux_memory.py`) telah dihapus; verifikasi dilakukan secara lokal via [`scripts/check.sh`](../../scripts/check.sh) tanpa GitHub Actions.
+* [`src/memory/windows.rs`](../../src/memory/windows.rs) saat ini berupa placeholder stub (`#[cfg(windows)]`) dan belum dikompilasi/diuji karena environment saat ini hanya memasang target `x86_64-unknown-linux-gnu`.

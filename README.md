@@ -1,5 +1,7 @@
 # Purah Pad — Second Screen Mod for Tears of the Kingdom PC Recomp
 
+> **Fork Notice (`bapernegara/totk-recomp-purah-pad`):** This fork's backend has been rewritten from Python to **Rust** (`purah-pad`, Linux companion server), and the legacy Python backend (`server.py`, `save_reader.py`, `requirements.txt`, etc.) has been removed after parity and in-game verification. See [docs/rust-rewrite/README.md](docs/rust-rewrite/README.md) for current architecture and Linux usage. The Windows standalone (`winmm.dll` + embedded `python312.dll`) descriptions below reflect the upstream `raseruda/totk-recomp-purah-pad` releases; `Iniciar Purah Pad.bat`, `Instalar Mod na Pasta do Jogo.bat`, and `mod_native/` remain in this repo as legacy Windows artifacts.
+
 Interactive real-time second-screen (or mobile/LAN) companion mod for **The Legend of Zelda: Tears of the Kingdom** running on **totk-pc-recomp** (`valentderah/totk-pc-recomp`).
 
 **Standalone Release — NO Python or external dependencies required!**  
@@ -91,17 +93,23 @@ cargo build --release
 
 ## Building from Source / Compilando a partir do Código-Fonte
 
-For developers modifying the mod (end users do NOT need any of these tools):
-- Python **3.12+** with packages:
+### Rust Backend (Current Fork — Linux)
+- **Rust toolchain** (`edition 2024`, MSRV `1.88+`, `clippy`, `rustfmt`)
+- Run all local checks (`bash -n`, `fmt`, `clippy`, `test --release`, `build --release`):
   ```bash
-  pip install -r requirements.txt
+  ./scripts/check.sh
   ```
-- **Visual Studio 2022 Build Tools** (C++ x64) for `winmm.dll`
-- Build both `winmm.dll` and the embedded standalone `PurahPad/python/` runtime:
+- Build release binary only:
   ```bash
-  python mod_native/build_proxy.py
+  cargo build --release
   ```
-The ready-to-distribute standalone package (with zero `.exe` files and zero nested archives) is generated inside `mod_release/`.
+- Create a local tarball at `dist/purah-pad-linux-x86_64.tar.gz`:
+  ```bash
+  ./scripts/check.sh --package
+  ```
+
+### Legacy Windows Proxy Artifacts
+The upstream `winmm.dll` + embedded `python312.dll` build script (`mod_native/build_proxy.py`) and `mod_native/purah_host.cpp` are retained as legacy Windows reference files. Because the root Python backend scripts and `requirements.txt` have been removed on this fork, `mod_native/build_proxy.py` cannot be run as-is without restoring those files or porting the Windows host to the Rust binary.
 
 ---
 

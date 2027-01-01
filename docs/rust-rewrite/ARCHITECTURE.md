@@ -1,18 +1,21 @@
-# Arsitektur Target Rust — Purah Pad
+# Arsitektur Backend Rust — Purah Pad
 
-Dokumen ini merangkum desain teknis rewrite backend `totk-recomp-purah-pad` ke Rust dengan paritas penuh terhadap implementasi Python saat ini dan kompatibilitas resmi dengan `totk-pc-recomp` (`valentderah/totk-pc-recomp`).
+Dokumen ini merangkum arsitektur backend Rust `totk-recomp-purah-pad` (paritas terhadap implementasi Python sebelumnya dan kompatibilitas resmi dengan `totk-pc-recomp` / `valentderah/totk-pc-recomp`).
 
 ---
 
 ## 1. Struktur Project (Single Cargo Package)
 
-Menggunakan satu package Cargo (`purah-pad`) di root repo berdampingan dengan kode Python sampai migrasi terverifikasi:
+Menggunakan satu package Cargo (`purah-pad`) di root repo:
 
 ```text
 totk-recomp-purah-pad/
 ├── Cargo.toml
 ├── Cargo.lock
-├── docs/rust-rewrite/          # Rencana, arsitektur, dan ADR
+├── launch-linux.sh             # Launcher Rust-only untuk Linux
+├── scripts/
+│   └── check.sh                # Verify gate & packaging lokal (--package)
+├── docs/rust-rewrite/          # Dokumentasi, arsitektur, dan ADR
 ├── src/
 │   ├── main.rs                 # CLI (clap), tracing, --launch child watcher, graceful shutdown
 │   ├── lib.rs                  # Ekspor modul publik untuk integration & parity tests
@@ -41,7 +44,7 @@ totk-recomp-purah-pad/
 │   ├── memory/
 │   │   ├── mod.rs              # Trait ProcessMemory, GameDataMgr, Scene/Player, pin/stamp write
 │   │   ├── linux.rs            # #[cfg(target_os = "linux")]: /proc, process_vm_readv/writev, pinned PID
-│   │   ├── windows.rs          # #[cfg(windows)]: trait impl siap dilengkapi (compile-checked)
+│   │   ├── windows.rs          # #[cfg(windows)]: placeholder stub (belum dikompilasi/diuji di Linux)
 │   │   └── control_socket.rs   # Persistent TCP 127.0.0.1:<port> (help/pos/state) + reconnect
 │   └── server/
 │       ├── mod.rs              # Axum router, AppState, background polling loop
@@ -49,8 +52,12 @@ totk-recomp-purah-pad/
 │       ├── sse.rs              # /api/stream via tokio::sync::watch<Arc<String>>
 │       └── security.rs         # Origin/CSRF guard, LAN write guard, headers, body limit
 ├── tests/
-│   ├── test_linux_memory.py    # Baseline test Python (tetap dipertahankan)
-│   └── ...                     # Integration & parity tests Rust
+│   ├── phase1_parity.rs        # Parser config/formats & overlay
+│   ├── phase2_parity.rs        # Save, BoolExp, footprint & golden parity
+│   ├── phase3_parity.rs        # Asset cache & piksel parity
+│   ├── phase4_memory.rs        # Port test memori Linux, control socket & safety guards
+│   └── phase5_server.rs        # Route HTTP, SSE, CSRF, LAN guard & static gzip
+├── mod_native/                 # Aset build proxy Windows legacy (build_proxy.py, purah_host.cpp)
 └── web/                        # Frontend existing (tanpa perubahan wajib)
 ```
 
@@ -58,20 +65,20 @@ totk-recomp-purah-pad/
 
 ## 2. Pemilihan Crate (MIT-Compatible)
 
-Versi diverifikasi via `cargo info` saat analisa (2027-01-01):
+Sesuai [`Cargo.toml`](../../Cargo.toml):
 
 | Kebutuhan | Crate | Lisensi | Catatan |
 | :--- | :--- | :--- | :--- |
-| HTTP, SSE, Async | `axum` 0.8, `tokio` 1, `tower-http` 0.7 | MIT | Mengganti `ThreadingHTTPServer`; limit body & timeout bawaan |
+| HTTP, SSE, Async | `axum` 0.8, `tokio` 1, `futures-core` 0.3 | MIT / Apache-2.0 | Mengganti `ThreadingHTTPServer`; limit body & timeout bawaan |
 | JSON | `serde` 1, `serde_json` 1 | MIT / Apache-2.0 | Kontrak JSON ketat |
-| Kompresi | `zstd` 0.14 (`ZsDic` dict), `flate2` 1.2 | BSD-3-Clause / MIT | Dekompresi `.zs` + pre-compressed gzip `/api/static/*` |
-| Tekstur & PNG | `texture2ddecoder` 0.1, `image` 0.25 (`png`), `png` 0.18 | MIT / Apache-2.0 | Pure-Rust ASTC/BC1-7 decode & encoder PNG |
-| Paralelisme CPU | `rayon` 1.12 | MIT / Apache-2.0 | Ekstraksi paralel aset tanpa GIL |
-| CLI & Logging | `clap` 4.6, `tracing` 0.1, `tracing-subscriber` 0.3 | MIT / Apache-2.0 | Flag setara `server.py` + log terstruktur |
-| Error & Hashing | `thiserror` 2.0, `sha2` 0.11 | MIT / Apache-2.0 | Error idiomatik + `GUARD_SHA256_V143` |
-| OS FFI | `libc` (Linux), `windows-sys` (Windows, gated) | MIT / Apache-2.0 | Wrapper `unsafe` minimal dan terisolasi |
+| Kompresi | `zstd` 0.14 (`ZsDic` dict), `flate2` 1 | BSD-3-Clause / MIT | Dekompresi `.zs` + pre-compressed gzip `/api/static/*` |
+| Tekstur & PNG | `texture2ddecoder` 0.1, `image` 0.25 (`png`) | MIT / Apache-2.0 | Pure-Rust ASTC/BC1-7 decode & encoder PNG |
+| Paralelisme CPU | `rayon` 1 | MIT / Apache-2.0 | Ekstraksi paralel aset tanpa GIL |
+| CLI & Logging | `clap` 4, `tracing` 0.1, `tracing-subscriber` 0.3 | MIT / Apache-2.0 | Flag CLI + log terstruktur |
+| Error & Hashing | `thiserror` 2, `sha2` 0.11 | MIT / Apache-2.0 | Error idiomatik + `GUARD_SHA256_V143` |
+| OS FFI | `libc` 0.2 (`cfg(unix)`) | MIT / Apache-2.0 | Wrapper `unsafe` minimal; `windows-sys` belum ditambahkan sampai backend Windows dikerjakan |
 
-> **Catatan lisensi:** `roead` berlisensi `GPL-3.0-or-later`, tidak kompatibel dengan repo berlisensi `MIT`. Karena parser read-only di `totk_formats.py` hanya ~436 LOC, implementasi pure-Rust sendiri menjaga kompatibilitas lisensi dan paritas perilaku penuh.
+> **Catatan lisensi:** `roead` berlisensi `GPL-3.0-or-later`, tidak kompatibel dengan repo berlisensi `MIT`. Implementasi parser pure-Rust sendiri menjaga kompatibilitas lisensi dan paritas perilaku penuh.
 
 ---
 
@@ -156,5 +163,5 @@ Seluruh 19 route berikut harus menjaga kompatibilitas kontrak dengan [`web/app.j
 - **Rounding:** Gunakan `f64::round_ties_even()` (banker's rounding) agar identik dengan `round()` Python.
 - **JSON:** Bandingkan secara struktural (`meta.json` tanpa `built_at`, `elapsed_s`, dan normalisasi `game_dir`).
 - **Citra PNG:** Bandingkan piksel RGBA hasil decode (bukan byte PNG): tiles & `region_Tower*.png` dengan `max delta <= 1`; icons & `border_Tower*.png` dengan dimensi tepat + ambang MAE/PSNR.
-- **Save & Footprint:** Target **exact structural JSON equality** terhadap output `save_reader.py`.
-- **Quirk Python yang perlu didokumentasikan/dicocokkan:** `_resolve_animal_name` di `asset_builder.py` masih memuat string PT hardcoded untuk `lang="USen"`, dan `catalog.effects` menduplikasi key `*_Name` dengan dan tanpa suffix.
+- **Save & Footprint:** Terverifikasi **exact structural JSON equality** terhadap output `save_reader.py` lama (golden fixture); test live `phase2_parity` melewati perbandingan otomatis bila `progress.sav` lebih baru daripada golden snapshot.
+- **Quirk Python lama yang didokumentasikan/dicocokkan saat paritas:** `_resolve_animal_name` di `asset_builder.py` lama memuat string PT hardcoded untuk `lang="USen"`, dan `catalog.effects` menduplikasi key `*_Name` dengan dan tanpa suffix.

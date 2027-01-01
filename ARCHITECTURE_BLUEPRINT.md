@@ -1,5 +1,7 @@
 # Arquitetura & Blueprint Completo — Purah Pad (TotK PC Recomp → Adaptável para Ghost Recon Wildlands)
 
+> **Catatan historis:** Dokumen ini merekam arsitektur Python `v1.2.2` dari repo upstream (`raseruda/totk-recomp-purah-pad`). Di fork ini backend Python sudah diganti ke Rust — lihat [docs/rust-rewrite/README.md](docs/rust-rewrite/README.md) dan [docs/rust-rewrite/ARCHITECTURE.md](docs/rust-rewrite/ARCHITECTURE.md) untuk arsitektur terkini.
+
 Este documento registra **todas as funcionalidades implementadas**, a **arquitetura técnica completa** (backend, proxy nativo, runtime embarcado, frontend e persistência) e o **guia de adaptação para criar o mod equivalente de segunda tela para *Tom Clancy's Ghost Recon Wildlands***.
 
 ---

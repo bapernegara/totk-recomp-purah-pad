@@ -1,14 +1,14 @@
-# Rencana Rewrite Rust — `totk-recomp-purah-pad`
+# Rewrite Rust — `totk-recomp-purah-pad`
 
-Dokumentasi perencanaan, arsitektur, dan keputusan teknis untuk menulis ulang backend `totk-recomp-purah-pad` dari Python ke **Rust** di branch `feat/rust-rewrite` (remote `fork` saja).
+Dokumentasi arsitektur, keputusan teknis, dan panduan penggunaan backend **Rust** (`purah-pad`) di fork `bapernegara/totk-recomp-purah-pad`. Rewrite telah di-merge ke `fork/main` (PR #1) dan backend Python lama di root telah dihapus setelah verifikasi paritas dan in-game.
 
 ## Batasan & Aturan Kerja
 
-- **Branch & remote:** Seluruh pekerjaan dilakukan di branch baru (`feat/rust-rewrite`) dan hanya di-push ke `fork` (`bapernegara/totk-recomp-purah-pad`). **Jangan** push atau membuka PR ke `origin` (`raseruda/totk-recomp-purah-pad`).
+- **Branch & remote:** Seluruh perubahan hanya di-push ke `fork` (`bapernegara/totk-recomp-purah-pad`). **Jangan** push atau membuka PR ke `origin` (`raseruda/totk-recomp-purah-pad`).
 - **Branch yang dilindungi:** **Jangan** sentuh atau hapus `fix/dynamic-pouch-slots` (PR upstream #4).
 - **Direktori read-only:** `/mnt/nvme/games/totk` dan `totk-recomp-builder` bersifat **read-only**.
-- **Paritas & transisi aman:** Kode Python **tidak dihapus** sebelum versi Rust lolos uji paritas dan terverifikasi in-game. Frontend [`web/`](../../web) dipertahankan utuh tanpa perubahan wajib.
-- **Lisensi:** Tetap **MIT** ([`LICENSE`](../../LICENSE)). Hindari dependency copyleft (mis. `roead` yang berlisensi `GPL-3.0-or-later`).
+- **Frontend & lisensi:** Frontend [`web/`](../../web) dipertahankan utuh. Proyek tetap berlisensi **MIT** ([`LICENSE`](../../LICENSE)); hindari dependency copyleft (mis. `roead` yang berlisensi `GPL-3.0-or-later`).
+- **CI:** Verifikasi dilakukan secara lokal via [`scripts/check.sh`](../../scripts/check.sh) (tanpa GitHub Actions).
 
 ## Indeks Dokumentasi
 
@@ -23,13 +23,14 @@ Setiap fase dijalankan berurutan dengan siklus ketat:
 
 1. **Kontrak & fixture dulu:** Kunci perilaku Python saat ini (unit test / golden JSON / sample save) sebelum mengimplementasikan modul Rust.
 2. **Implementasi minimal:** Bangun modul sesederhana mungkin sesuai spesifikasi; hindari abstraksi spekulatif.
-3. **Verify gate otomatis:** Wajib lulus sebelum lanjut ke fase berikutnya:
+3. **Verify gate otomatis (lokal):** Wajib lulus sebelum merge/rilis — cukup jalankan `./scripts/check.sh` yang menjalankan:
+   - `bash -n launch-linux.sh scripts/check.sh`
    - `cargo fmt --check`
    - `cargo clippy --all-targets -- -D warnings`
-   - `cargo test` (unit + integration + parity tests)
-   - Uji Python baseline tetap hijau: `.venv/bin/python -m unittest discover -s tests -v`
-4. **Commit kecil & terfokus** per fase di branch `feat/rust-rewrite` pada remote `fork`.
-5. **Konfirmasi akhir manual:** Verifikasi in-game oleh pemilik repo sebelum mempertimbangkan penghapusan kode Python.
+   - `cargo test --release` (unit + integration + parity tests; test golden save/aset dilewati otomatis bila mtime file live lebih baru atau aset tidak tersedia)
+   - `cargo build --release`
+4. **Commit kecil & terfokus** pada remote `fork`.
+5. **Konfirmasi akhir manual:** Verifikasi in-game oleh pemilik repo *(sudah selesai; backend Python lama di root telah dihapus)*.
 
 ## Peta Fase & Status
 
