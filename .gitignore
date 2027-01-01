@@ -20,3 +20,6 @@ __pycache__/
 *.sav
 .vscode/
 .idea/
+
+# Rust build artifacts
+/target

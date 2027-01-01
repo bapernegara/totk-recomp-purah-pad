@@ -1,6 +1,6 @@
 # ADR-0001: Keputusan Arsitektur Rewrite Backend Purah Pad ke Rust
 
-* **Status:** Proposed (menunggu konfirmasi akhir sebelum Fase 0)
+* **Status:** Accepted
 * **Deciders:** bapernegara, Agent
 * **Date:** 2027-01-02
 

@@ -1,0 +1,25 @@
+[package]
+name = "purah-pad"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+description = "Rust backend for Purah Pad — Second Screen companion mod for totk-pc-recomp"
+repository = "https://github.com/bapernegara/totk-recomp-purah-pad"
+publish = false
+
+[lib]
+name = "purah_pad"
+path = "src/lib.rs"
+
+[[bin]]
+name = "purah-pad"
+path = "src/main.rs"
+
+[dependencies]
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = "warn"

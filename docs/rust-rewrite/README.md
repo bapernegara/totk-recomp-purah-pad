@@ -35,8 +35,8 @@ Setiap fase dijalankan berurutan dengan siklus ketat:
 
 | Fase | Lingkup | Kriteria Selesai (Exit Gate) | Status |
 | :--- | :--- | :--- | :--- |
-| **Docs** | Dokumentasi rencana, arsitektur, dan ADR-0001. | Review & persetujuan dokumentasi. | **Selesai (review)** |
-| **Fase 0** | Scaffolding `Cargo.toml`, `rustfmt`/`clippy`, `src/lib.rs`, `src/main.rs`, serta skrip capture golden output Python (disimpan di folder temp, tidak di-commit). | `cargo check`, `clippy`, `test` berjalan; baseline Python 15/15 OK. | Belum dimulai |
+| **Docs** | Dokumentasi rencana, arsitektur, dan ADR-0001. | Review & persetujuan dokumentasi. | **Selesai** |
+| **Fase 0** | Scaffolding `Cargo.toml`, `src/lib.rs`, `src/main.rs`, serta capture golden output Python (di direktori scratch, tidak di-commit). | `cargo check`, `clippy`, `test` berjalan; baseline Python 15/15 OK. | **Selesai** |
 | **Fase 1** | `src/config/` (`totk.ini`, bahasa, `settings.json`, save/quicksave) & `src/formats/` (`mmh3`, `SARC`, `BYML`, `MSBT`, `BNTX`, `Romfs` + `ZsDic` + overlay `[mods]`). | Parity test parser terhadap aset `/mnt/nvme/games/totk` (BNTX `max delta <= 1`). | Belum dimulai |
 | **Fase 2** | `src/save/` (`progress.sav`, `footprint.sav`, `album/`, Kleene 3-valued `BoolExp` VM, evaluasi POI/quest/archive, dynamic pouch slots). | Exact structural JSON equality vs `save_reader.py` + test edge case (`round_ties_even`, NaN/Inf, sign-magnitude, warp split). | Belum dimulai |
 | **Fase 3** | `src/assets/` (`CACHE_VERSION=5`, overview & on-demand tiles, icons, masks, `map_data`, `entities`, `quests`, `catalog`, heightmap `.bhtmp`) dengan `rayon`. | Diff struktural seluruh JSON cache vs Python; toleransi piksel tiles/masks `delta <= 1`, icons/borders PSNR/MAE; benchmark build. | Belum dimulai |
