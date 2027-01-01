@@ -219,3 +219,83 @@ async fn server_routes_markers_settings_sse_csrf_and_gzip() {
     server.abort();
     let _ = fs::remove_dir_all(&root);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lan_write_guard_enforces_read_only_for_non_loopback() {
+    use axum::extract::{ConnectInfo, Request};
+    use axum::middleware::{self, Next};
+    use axum::response::Response;
+
+    async fn inject_peer(mut req: Request, next: Next, peer: SocketAddr) -> Response {
+        req.extensions_mut().insert(ConnectInfo(peer));
+        next.run(req).await
+    }
+
+    async fn run_case(peer: SocketAddr, lan_allow_writes: bool, expect_forbidden: bool) {
+        let root = unique_temp_dir("purah_lan_guard");
+        fs::write(root.join("web/index.html"), "<html>Purah</html>").unwrap();
+        let cfg = ServerConfig {
+            root_dir: root.clone(),
+            game_dir: root.clone(),
+            port: 0,
+            lan: true,
+            lan_allow_writes,
+            use_mod_overlays: false,
+            force_rebuild: false,
+            pinned_pid: None,
+        };
+        let app = build_router(AppState::new(cfg)).layer(middleware::from_fn(move |req, next| {
+            inject_peer(req, next, peer)
+        }));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let pin_body = r#"{"color":"Blue","x":10.0,"z":20.0,"layer":"surface"}"#;
+        let stamp_body = r#"{"type":"Star","x":10.0,"z":20.0,"layer":"surface"}"#;
+        let cases = [
+            format!(
+                "POST /api/game/pins HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{pin_body}",
+                pin_body.len()
+            ),
+            format!(
+                "DELETE /api/game/pins/0 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+            ),
+            format!(
+                "POST /api/game/stamps HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{stamp_body}",
+                stamp_body.len()
+            ),
+            format!(
+                "DELETE /api/game/stamps/0 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+            ),
+        ];
+
+        for req in cases {
+            let resp = http_raw(port, &req);
+            let (hdr, body) = split_response(&resp);
+            if expect_forbidden {
+                assert!(
+                    hdr.starts_with("HTTP/1.1 403"),
+                    "expected 403 for peer={peer} allow={lan_allow_writes}, got {hdr} ({body})"
+                );
+            } else {
+                // Without a running game, allowed requests pass the LAN guard and fail with 409 NotReady.
+                assert!(
+                    hdr.starts_with("HTTP/1.1 409"),
+                    "expected 409 for peer={peer} allow={lan_allow_writes}, got {hdr} ({body})"
+                );
+            }
+        }
+
+        server.abort();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    let lan_peer: SocketAddr = "192.168.1.50:54321".parse().unwrap();
+    let loopback: SocketAddr = "127.0.0.1:54321".parse().unwrap();
+    run_case(lan_peer, false, true).await;
+    run_case(lan_peer, true, false).await;
+    run_case(loopback, false, false).await;
+}

@@ -221,7 +221,8 @@ pub struct TrailPoint {
     pub layer: &'static str,
 }
 
-/// Thread-safe bounded session trail tracker (skips `(0, 0, 0)` and `< 8.0m` jitter).
+/// Thread-safe bounded session trail tracker (skips `(0, 0, 0)`, initial near-origin
+/// loading artifacts, and `< 8.0m` jitter).
 #[derive(Default)]
 pub struct TrailTracker {
     points: Vec<TrailPoint>,
@@ -234,6 +235,9 @@ impl TrailTracker {
             return;
         }
         if x == 0.0 && y == 0.0 && z == 0.0 {
+            return;
+        }
+        if self.points.is_empty() && x.abs() < 0.05 && z.abs() < 0.05 {
             return;
         }
         if let Some((lx, lz, ll)) = self.last

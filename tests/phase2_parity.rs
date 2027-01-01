@@ -80,12 +80,26 @@ fn real_save_matches_python_golden_exactly() {
         serde_json::from_str(&std::fs::read_to_string(golden.join("env_meta.json")).unwrap())
             .unwrap();
     let slot_dir = Path::new(env_meta["slot_dir"].as_str().unwrap());
-    let sr = SaveProgressReader::open(&slot_dir.join("progress.sav")).unwrap();
+    let sav_path = slot_dir.join("progress.sav");
+    let golden_pose_path = golden.join("save_pose.json");
+    if let (Ok(sav_meta), Ok(gold_meta)) = (
+        std::fs::metadata(&sav_path),
+        std::fs::metadata(&golden_pose_path),
+    ) && let (Ok(sav_mt), Ok(gold_mt)) = (sav_meta.modified(), gold_meta.modified())
+        && sav_mt > gold_mt
+    {
+        eprintln!(
+            "skipping stale golden save comparison: {} was updated after {}",
+            sav_path.display(),
+            golden_pose_path.display()
+        );
+        return;
+    }
+    let sr = SaveProgressReader::open(&sav_path).unwrap();
 
     // 1. Live pose parity
     let py_pose: Value =
-        serde_json::from_str(&std::fs::read_to_string(golden.join("save_pose.json")).unwrap())
-            .unwrap();
+        serde_json::from_str(&std::fs::read_to_string(&golden_pose_path).unwrap()).unwrap();
     let rust_pose = sr.build_live_pose();
     if let Some(d) = diff_json("pose", &py_pose, &rust_pose) {
         panic!("save_pose mismatch: {d}");

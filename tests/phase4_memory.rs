@@ -69,18 +69,22 @@ fn parse_pose_response_sky_depths_and_invalid() {
 fn trail_tracker_skips_origin_and_respects_spacing() {
     let mut t = TrailTracker::default();
     t.append(0.0, 0.0, 0.0, "surface");
+    t.append(0.0, 1.5, 0.0, "surface"); // initial near-origin loading artifact
+    t.append(0.02, 100.0, -0.02, "surface"); // rounds to (0.0, 0.0)
     assert!(t.is_empty());
     t.append(10.0, 100.0, 20.0, "surface");
     t.append(13.0, 100.0, 22.0, "surface"); // < 8m
     t.append(20.0, 100.0, 20.0, "surface"); // >= 8m
-    t.append(20.0, -300.0, 20.0, "depths"); // layer change
+    t.append(0.0, 100.0, 0.0, "surface"); // valid revisit once trail started
+    t.append(0.0, -300.0, 0.0, "depths"); // layer change
     let out = t.to_json_vec();
     assert_eq!(
         out,
         vec![
             json!({"x": 10.0, "z": 20.0, "layer": "surface"}),
             json!({"x": 20.0, "z": 20.0, "layer": "surface"}),
-            json!({"x": 20.0, "z": 20.0, "layer": "depths"}),
+            json!({"x": 0.0, "z": 0.0, "layer": "surface"}),
+            json!({"x": 0.0, "z": 0.0, "layer": "depths"}),
         ]
     );
 }

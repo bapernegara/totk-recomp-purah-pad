@@ -471,3 +471,109 @@ pub fn build_all(
     }
     res
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unique_temp_dir(prefix: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("{prefix}_{}_{nanos}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn seed_ready_cache(paths: &CachePaths, game_dir: &Path, fp: &str) {
+        paths.ensure_dirs().unwrap();
+        let mut meta = json!({
+            "cache_version": CACHE_VERSION,
+            "game_version": "1.4.3",
+            "game_dir": game_dir.to_string_lossy(),
+            "lang": "USen",
+        });
+        if !fp.is_empty() {
+            meta["overlay_fingerprint"] = Value::String(fp.to_string());
+        }
+        fs::write(&paths.meta_path, meta.to_string()).unwrap();
+        for p in [
+            &paths.map_data_path,
+            &paths.entities_path,
+            &paths.quests_path,
+            &paths.catalog_path,
+        ] {
+            fs::write(p, "{}").unwrap();
+        }
+        fs::write(paths.masks_dir.join("region_Tower01.png"), b"x").unwrap();
+        fs::write(paths.masks_dir.join("border_Tower01.png"), b"x").unwrap();
+        fs::create_dir_all(paths.icons_dir.join("map")).unwrap();
+        fs::write(paths.icons_dir.join("map/entity_npc_quest.png"), b"x").unwrap();
+        fs::create_dir_all(paths.tiles_dir.join("surface_fog/2")).unwrap();
+        fs::write(paths.tiles_dir.join("surface_fog/2/5_4.png"), b"x").unwrap();
+    }
+
+    #[test]
+    fn mod_overlay_changes_invalidate_cache_readiness() {
+        let tmp = unique_temp_dir("purah_overlay_cache");
+        let game = tmp.join("game");
+        let cache_root = tmp.join("cache");
+        fs::create_dir_all(game.join("romfs")).unwrap();
+        fs::write(game.join("romfs/base.txt"), b"base").unwrap();
+
+        let paths = CachePaths::from_root(&cache_root);
+        let base_romfs = open_romfs(&game, true).unwrap();
+        assert_eq!(base_romfs.overlay_fingerprint(), "");
+        seed_ready_cache(&paths, &game, "");
+        assert!(is_cache_ready(&paths, &game, "USen", "", Some("1.4.3")));
+
+        // Enabling ModA invalidates the base cache.
+        fs::create_dir_all(game.join("mods/ModA/romfs")).unwrap();
+        fs::write(game.join("mods/ModA/romfs/base.txt"), b"mod-a").unwrap();
+        fs::write(game.join("totk.ini"), "[mods]\nmods_order = ModA\n").unwrap();
+        let r_a = open_romfs(&game, true).unwrap();
+        let fp_a = r_a.overlay_fingerprint().to_string();
+        assert!(!fp_a.is_empty());
+        assert_eq!(r_a.read("base.txt").unwrap(), b"mod-a");
+        assert!(!is_cache_ready(&paths, &game, "USen", &fp_a, Some("1.4.3")));
+
+        // `--no-mod-overlays` ignores mods and stays on base cache.
+        let r_no_ov = open_romfs(&game, false).unwrap();
+        assert_eq!(r_no_ov.overlay_fingerprint(), "");
+        assert_eq!(r_no_ov.read("base.txt").unwrap(), b"base");
+
+        // Disabling ModA via totk.ini reverts fingerprint to empty.
+        fs::write(
+            game.join("totk.ini"),
+            "[mods]\nmods_order = ModA\nmods_disabled = ModA\n",
+        )
+        .unwrap();
+        assert_eq!(open_romfs(&game, true).unwrap().overlay_fingerprint(), "");
+
+        // Adding ModB and flipping priority changes fingerprint and winning file.
+        fs::create_dir_all(game.join("mods/ModB/romfs")).unwrap();
+        fs::write(game.join("mods/ModB/romfs/base.txt"), b"mod-b-v2").unwrap();
+        fs::write(game.join("totk.ini"), "[mods]\nmods_order = ModA|ModB\n").unwrap();
+        let r_ab = open_romfs(&game, true).unwrap();
+        let fp_ab = r_ab.overlay_fingerprint().to_string();
+        assert_ne!(fp_ab, fp_a);
+        assert_eq!(r_ab.read("base.txt").unwrap(), b"mod-a");
+
+        fs::write(game.join("totk.ini"), "[mods]\nmods_order = ModB|ModA\n").unwrap();
+        let r_ba = open_romfs(&game, true).unwrap();
+        let fp_ba = r_ba.overlay_fingerprint().to_string();
+        assert_ne!(fp_ba, fp_ab);
+        assert_eq!(r_ba.read("base.txt").unwrap(), b"mod-b-v2");
+
+        // Updating a file's size inside the active mod invalidates fingerprint.
+        fs::write(game.join("mods/ModB/romfs/base.txt"), b"mod-b-longer").unwrap();
+        let fp_ba2 = open_romfs(&game, true)
+            .unwrap()
+            .overlay_fingerprint()
+            .to_string();
+        assert_ne!(fp_ba2, fp_ba);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

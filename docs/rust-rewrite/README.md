@@ -42,7 +42,7 @@ Setiap fase dijalankan berurutan dengan siklus ketat:
 | **Fase 3** | `src/assets/` (`CACHE_VERSION=5`, overview & on-demand tiles, icons, masks, `map_data`, `entities`, `quests`, `catalog`, heightmap `.bhtmp`) dengan `rayon`. | Diff struktural seluruh JSON cache vs Python; toleransi piksel tiles/masks `delta <= 1`, icons/borders PSNR/MAE; benchmark build. | **Selesai (2.50s vs 14.86s)** |
 | **Fase 4** | `src/memory/` (trait `ProcessMemory`, `linux.rs` `process_vm_readv/writev` + pinned `--launch` PID, `control_socket.rs` persistent TCP, `GameDataMgr` + `.bss` scanner + `GUARD_SHA256_V143`, stub `windows.rs`). | Port 15/15 test `tests/test_linux_memory.py` + test reconnect control socket, torn-snapshot guard, finite/bounds write guard, `SpecialPower` dinamis. | **Selesai** |
 | **Fase 5** | `src/server/` (`axum`, 19 route HTTP, SSE `watch`, state machine `live`/`title`/`save`/`offline`, polling adaptif, anti-CSRF & LAN write guard, CLI `clap`, `--launch`). | Integration test 19 endpoint & SSE + smoke test UI `web/` dengan cache & save asli. | **Selesai** |
-| **Fase 6** | Integrasi `launch-linux.sh` (deteksi binary Rust), panduan build/run Rust, fix SSE `send_replace()`, dan merge PR #1 ke `fork/main`. | `cargo test`, `clippy`, `fmt` lulus; PR #1 merged (`a1b62fb`); verifikasi in-game selesai sebelum cleanup Python opsional. | **Merged di `fork/main` (menunggu uji in-game)** |
+| **Fase 6** | Integrasi `launch-linux.sh` (Rust-only), panduan build/run Rust, fix SSE `send_replace()`, filter `trailTail` `(0,0)`, skrip cek & packaging lokal (`scripts/check.sh`), merge PR #1 ke `fork/main`, dan pembersihan backend Python. | `scripts/check.sh --package` lulus; verifikasi live in-game read/write selesai; backend Python dihapus. | **Selesai** |
 
 ## Build & Jalankan Versi Rust (Linux)
 
@@ -50,12 +50,11 @@ Setiap fase dijalankan berurutan dengan siklus ketat:
 # Build release binary
 cargo build --release
 
-# Jalankan otomatis lewat launch-linux.sh (auto-detect binary Rust; fallback ke Python)
+# Jalankan lewat launch-linux.sh
 ./launch-linux.sh /mnt/nvme/games/totk
 
-# Paksa backend tertentu untuk perbandingan side-by-side
-PURAH_PAD_BACKEND=rust ./launch-linux.sh /mnt/nvme/games/totk
-PURAH_PAD_BACKEND=python ./launch-linux.sh /mnt/nvme/games/totk
+# Cek kualitas, tes, build, dan buat paket rilis lokal (dist/purah-pad-linux-x86_64.tar.gz)
+./scripts/check.sh --package
 
 # Flag tambahan yang didukung binary Rust:
 #   --port <PORT>          Port HTTP lokal (default: 8765)
@@ -66,4 +65,4 @@ PURAH_PAD_BACKEND=python ./launch-linux.sh /mnt/nvme/games/totk
 #   --no-mod-overlays      Abaikan overlay [mods] di totk.ini (base RomFS saja)
 ```
 
-> Kode Python tetap dipertahankan utuh sampai versi Rust selesai diverifikasi langsung in-game oleh pemilik repo.
+> Backend Python lama di root (`server.py`, `live_memory.py`, dll.) dan `tests/test_linux_memory.py` sudah dihapus setelah verifikasi in-game. Skrip build proxy Windows [`mod_native/build_proxy.py`](../../mod_native/build_proxy.py) dan `mod_native/purah_host.cpp` tetap dipertahankan.

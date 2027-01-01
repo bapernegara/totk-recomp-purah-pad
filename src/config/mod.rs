@@ -616,6 +616,13 @@ mods_disabled = OffMod|OtherOff
             Some(tmp.join("profile/save/abc").as_path())
         );
         assert!(loc.mtime.unwrap_or(UNIX_EPOCH) > UNIX_EPOCH);
+
+        // Regular slot newer than quicksave takes precedence.
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(slot0.join("progress.sav"), b"newer").unwrap();
+        let loc2 = find_latest_save_slot(&tmp);
+        assert!(!loc2.is_quicksave);
+        assert_eq!(loc2.slot_dir.as_deref(), Some(slot0.as_path()));
         let _ = fs::remove_dir_all(&tmp);
     }
 
