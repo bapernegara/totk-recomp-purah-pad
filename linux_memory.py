@@ -1,16 +1,26 @@
-"""Minimal POSIX fallback for Purah Pad: reads optional TOTK control socket (127.0.0.1:7777)."""
+"""POSIX live reader for Purah Pad: uses process_vm_readv when permitted, falling back to TOTK's control socket."""
 from __future__ import annotations
 
+import ctypes
+import errno
 import json
 import math
 import os
 import re
 import socket
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Literal, TypedDict
 
+from live_memory import (
+    GAME_ACTOR_NAME,
+    GAME_ACTOR_POS,
+    GAME_ACTOR_ROT,
+    LiveMemoryReader as _BaseLiveMemoryReader,
+    detect_main_layout,
+)
 from save_reader import normalize_layer_name
 
 DEFAULT_CONTROL_PORT: Final[int] = 7777
@@ -19,10 +29,36 @@ MAX_CONTROL_RESPONSE_BYTES: Final[int] = 64 * 1024
 TRAIL_MIN_DIST_SQ: Final[float] = 64.0
 TRAIL_MAX_POINTS: Final[int] = 4000
 TRAIL_TRIM_TO: Final[int] = 3000
+DIRECT_RETRY_INTERVAL_SECONDS: Final[float] = 5.0
 
 _CONTROL_INI_RE: Final[re.Pattern[str]] = re.compile(
     r"^\s*control\s*=\s*(\d+)\s*(?:[#;].*)?$", re.MULTILINE
 )
+
+
+class _Iovec(ctypes.Structure):
+    _fields_ = [("iov_base", ctypes.c_void_p), ("iov_len", ctypes.c_size_t)]
+
+
+def _load_libc() -> ctypes.CDLL | None:
+    try:
+        libc = ctypes.CDLL("libc.so.6", use_errno=True)
+        fn = libc.process_vm_readv
+        fn.argtypes = [
+            ctypes.c_int,
+            ctypes.POINTER(_Iovec),
+            ctypes.c_ulong,
+            ctypes.POINTER(_Iovec),
+            ctypes.c_ulong,
+            ctypes.c_ulong,
+        ]
+        fn.restype = ctypes.c_ssize_t
+        return libc
+    except (OSError, AttributeError):
+        return None
+
+
+_LIBC: Final[ctypes.CDLL | None] = _load_libc()
 
 
 class TrailPoint(TypedDict):
@@ -45,13 +81,13 @@ class PlayerPose(TypedDict, total=False):
 class LivePoseTitle(TypedDict):
     mode: Literal["live"]
     status: Literal["title"]
-    pid: None
+    pid: int | None
 
 
 class LivePoseReady(TypedDict):
     mode: Literal["live"]
     status: Literal["ready"]
-    pid: None
+    pid: int | None
     player: PlayerPose
     map: None
     pauseMenu: bool
@@ -179,7 +215,204 @@ def _parse_pose_response(res: dict[str, Any]) -> _Pose | None:
     return _Pose(x=round(x, 2), y=round(y, 2), z=round(z, 2), heading=heading, layer=layer)
 
 
-class LiveMemoryReader:
+def find_totk_pid_linux() -> int | None:
+    """Find running TotK Recomp Linux process PID (exact executable name 'totk')."""
+    proc = Path("/proc")
+    if not proc.is_dir():
+        return None
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            exe = os.readlink(entry / "exe")
+            if os.path.basename(exe) == "totk":
+                return int(entry.name)
+        except OSError:
+            try:
+                comm = (entry / "comm").read_text(encoding="utf-8", errors="ignore").strip()
+                if comm == "totk":
+                    return int(entry.name)
+            except OSError:
+                continue
+    return None
+
+
+def is_pid_alive_linux(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def read_process_bytes_linux(pid: int, addr: int, size: int) -> tuple[bytes | None, int]:
+    """Read memory from a Linux process via process_vm_readv; returns (data, errno)."""
+    if _LIBC is None or pid <= 0 or addr < 0x10000 or addr > (1 << 47) or size <= 0:
+        return None, errno.EINVAL
+    buf = (ctypes.c_ubyte * size)()
+    local_iov = _Iovec(ctypes.addressof(buf), size)
+    remote_iov = _Iovec(addr, size)
+    ctypes.set_errno(0)
+    nread = int(
+        _LIBC.process_vm_readv(pid, ctypes.byref(local_iov), 1, ctypes.byref(remote_iov), 1, 0)
+    )
+    if nread != size:
+        return None, ctypes.get_errno() or errno.EIO
+    return bytes(buf), 0
+
+
+def parse_maps_bss_ranges(maps_text: str, main_base: int, main_size: int) -> list[tuple[int, int]]:
+    """Parse /proc/<pid>/maps text for writable candidate .bss ranges of the main module."""
+    start_bound = main_base + 0x2000000
+    end_bound = main_base + max(main_size, 0x6800000)
+    ranges: list[tuple[int, int]] = []
+    for line in maps_text.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) < 2:
+            continue
+        addr_range, perms = parts[0], parts[1]
+        if "r" not in perms or "w" not in perms:
+            continue
+        try:
+            lo_s, hi_s = addr_range.split("-", 1)
+            lo = int(lo_s, 16)
+            hi = int(hi_s, 16)
+        except ValueError:
+            continue
+        if hi <= start_bound or lo >= end_bound:
+            continue
+        clamped_lo = max(lo, start_bound)
+        clamped_hi = min(hi, end_bound)
+        size = clamped_hi - clamped_lo
+        if 0 < size <= 0x2000000:
+            ranges.append((clamped_lo, size))
+    return ranges
+
+
+def iter_bss_ranges_linux(pid: int, main_base: int, main_size: int) -> list[tuple[int, int]]:
+    try:
+        maps_text = Path(f"/proc/{pid}/maps").read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return []
+    return parse_maps_bss_ranges(maps_text, main_base, main_size)
+
+
+def can_read_process_memory_linux(pid: int, probe_addr: int) -> bool:
+    """Return True if process_vm_readv is permitted for pid."""
+    if _LIBC is None or pid <= 0:
+        return False
+    _, err = read_process_bytes_linux(pid, probe_addr, 1)
+    if err == 0:
+        return True
+    # EFAULT means ptrace/VM read access succeeded in principle, only address wasn't mapped.
+    if err in (errno.EPERM, errno.EACCES, errno.ENOSYS, errno.ESRCH, errno.EIO):
+        return False
+    return True
+
+
+def _direct_memory_enabled() -> bool:
+    raw = os.environ.get("TOTK_LINUX_MEMORY", "1").strip().lower()
+    return raw not in ("0", "false", "no", "off")
+
+
+class _DirectLinuxMemoryReader(_BaseLiveMemoryReader):
+    """Read-only Linux process_vm_readv backend reusing live_memory's full game parsers."""
+
+    def __init__(self, game_dir: Path | None = None) -> None:
+        super().__init__(game_dir)
+        self._last_probe_ts: float = 0.0
+        self._denied_pid: int | None = None
+
+    def close(self) -> None:
+        with self._lock:
+            self.handle = None
+            self.pid = None
+            self.can_write = False
+            self.bss_start = 0
+            self.bss_end = 0
+            self.main_size = 0
+            self.gdm_slot = None
+            self.pouch_slot = None
+            self.scene_slot = None
+            self.actor_offsets = (GAME_ACTOR_NAME, GAME_ACTOR_POS, GAME_ACTOR_ROT)
+            self.live_layout = "unknown"
+            self.guard_ok = 0
+            self._last_gdm_scan_ts = 0.0
+            self._last_scene_scan_ts = 0.0
+            self._table_cache.clear()
+
+    def _ensure_connected(self) -> bool:
+        if not _direct_memory_enabled() or _LIBC is None:
+            return False
+        if self.pid and is_pid_alive_linux(self.pid):
+            return True
+        if self.pid:
+            self.close()
+
+        now = time.monotonic()
+        if self._denied_pid is not None and (now - self._last_probe_ts) < DIRECT_RETRY_INTERVAL_SECONDS:
+            return False
+
+        pid = find_totk_pid_linux()
+        if not pid:
+            self._denied_pid = None
+            return False
+
+        main_base, bss_start, bss_end, main_size = detect_main_layout(self.game_dir)
+        self._last_probe_ts = now
+        if not can_read_process_memory_linux(pid, main_base):
+            self._denied_pid = pid
+            return False
+
+        self._denied_pid = None
+        self.pid = pid
+        self.handle = pid
+        self.can_write = False
+        self.main_base = main_base
+        self.bss_start = bss_start
+        self.bss_end = bss_end
+        self.main_size = main_size
+        self.gdm_slot = None
+        self.pouch_slot = None
+        self.scene_slot = None
+        self.actor_offsets = (GAME_ACTOR_NAME, GAME_ACTOR_POS, GAME_ACTOR_ROT)
+        self.live_layout = "linux-proc"
+        self.guard_ok = 0
+        self._last_gdm_scan_ts = 0.0
+        self._last_scene_scan_ts = 0.0
+        self._table_cache.clear()
+        return True
+
+    def read_bytes(self, addr: int, size: int) -> bytes | None:
+        if not self.pid:
+            return None
+        data, err = read_process_bytes_linux(self.pid, addr, size)
+        if data is not None:
+            return data
+        if err in (errno.EPERM, errno.EACCES, errno.ESRCH):
+            self._denied_pid = self.pid if err != errno.ESRCH else None
+            self._last_probe_ts = time.monotonic()
+            self.close()
+        return None
+
+    def _write_bytes(self, addr: int, data: bytes) -> bool:
+        return False
+
+    def _iter_bss_ranges(self) -> list[tuple[int, int]]:
+        if self.bss_end > self.bss_start:
+            return [(self.main_base + self.bss_start, self.bss_end - self.bss_start)]
+        if not self.pid:
+            return []
+        return iter_bss_ranges_linux(self.pid, self.main_base, self.main_size)
+
+
+class ControlSocketReader:
     """POSIX live reader backed by TotK Recomp's local read-only control socket."""
 
     def __init__(self, game_dir: Path | None = None) -> None:
@@ -247,17 +480,57 @@ class LiveMemoryReader:
             "pauseMenu": False,
         }
 
+
+class LiveMemoryReader:
+    """Unified POSIX reader: tries direct process_vm_readv first, falls back to control socket."""
+
+    def __init__(self, game_dir: Path | None = None) -> None:
+        self.game_dir = game_dir
+        self._direct = _DirectLinuxMemoryReader(game_dir)
+        self._socket = ControlSocketReader(game_dir)
+        self.control_port = self._socket.control_port
+        self.pid: int | None = None
+        self.live_layout: str = self._socket.live_layout
+
+    def close(self) -> None:
+        self._direct.close()
+        self._socket.close()
+        self.pid = None
+
+    def _append_trail_point(self, x: float, z: float, layer: str) -> None:
+        self._socket._append_trail_point(x, z, layer)
+
+    def get_session_trail(self) -> list[Any]:
+        direct_trail = self._direct.get_session_trail()
+        if direct_trail:
+            return direct_trail
+        return self._socket.get_session_trail()
+
+    def read_live_pose(self) -> dict[str, Any] | None:
+        if _direct_memory_enabled() and self._direct._ensure_connected():
+            pose = self._direct.read_live_pose()
+            if pose is not None:
+                self.pid = self._direct.pid
+                layout = self._direct.live_layout
+                self.live_layout = f"linux-proc-{layout}" if layout and not layout.startswith("linux-") else (layout or "linux-proc")
+                return pose
+        self.pid = None
+        self.live_layout = self._socket.live_layout
+        return self._socket.read_live_pose()
+
     def read_full_snapshot(self, *args: Any, **kwargs: Any) -> dict[str, Any] | None:
+        if _direct_memory_enabled() and self._direct._ensure_connected():
+            return self._direct.read_full_snapshot(*args, **kwargs)
         return None
 
     def set_game_pin(self, *args: Any, **kwargs: Any) -> ActionResult:
-        return {"ok": False, "error": "Pin editing requires Windows memory access"}
+        return {"ok": False, "error": "Pin editing on Linux is not yet implemented (read-only)"}
 
     def remove_game_pin(self, *args: Any, **kwargs: Any) -> ActionResult:
-        return {"ok": False, "error": "Pin editing requires Windows memory access"}
+        return {"ok": False, "error": "Pin editing on Linux is not yet implemented (read-only)"}
 
     def add_game_stamp(self, *args: Any, **kwargs: Any) -> ActionResult:
-        return {"ok": False, "error": "Stamp editing requires Windows memory access"}
+        return {"ok": False, "error": "Stamp editing on Linux is not yet implemented (read-only)"}
 
     def remove_game_stamp(self, *args: Any, **kwargs: Any) -> ActionResult:
-        return {"ok": False, "error": "Stamp editing requires Windows memory access"}
+        return {"ok": False, "error": "Stamp editing on Linux is not yet implemented (read-only)"}

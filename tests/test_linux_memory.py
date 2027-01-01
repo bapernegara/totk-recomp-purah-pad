@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ctypes
+import errno
 import os
 import socket
 import tempfile
@@ -119,7 +121,7 @@ class TestLiveMemoryReader(unittest.TestCase):
 
         thread = threading.Thread(target=serve, daemon=True)
         thread.start()
-        with mock.patch.dict(os.environ, {"TOTK_CONTROL": str(port)}, clear=True):
+        with mock.patch.dict(os.environ, {"TOTK_CONTROL": str(port), "TOTK_LINUX_MEMORY": "0"}, clear=True):
             reader = linux_memory.LiveMemoryReader()
             self.assertEqual(
                 reader.read_live_pose(),
@@ -139,10 +141,58 @@ class TestLiveMemoryReader(unittest.TestCase):
         thread.join(timeout=2.0)
 
     def test_disabled_port_skips_socket(self) -> None:
-        with mock.patch.dict(os.environ, {"TOTK_CONTROL": "0"}, clear=True):
+        with mock.patch.dict(os.environ, {"TOTK_CONTROL": "0", "TOTK_LINUX_MEMORY": "0"}, clear=True):
             reader = linux_memory.LiveMemoryReader()
             self.assertEqual(reader.live_layout, "linux-disabled")
             self.assertIsNone(reader.read_live_pose())
+
+
+class TestDirectLinuxMemory(unittest.TestCase):
+    def test_parse_maps_bss_ranges_filters_and_clamps(self) -> None:
+        main_base = 0x7000000000
+        maps = "\n".join(
+            [
+                "7000000000-7002000000 r-xp 00000000 00:00 0 [text]",
+                "7001f00000-7002500000 rw-p 00000000 00:00 0 [straddle]",
+                "7003000000-7004000000 r--p 00000000 00:00 0 [readonly]",
+                "7003500000-7003b00000 rw-p 00000000 00:00 0 [bss]",
+                "7004000000-7007000000 rw-p 00000000 00:00 0 [oversized]",
+                "7f00000000-7f00100000 rw-p 00000000 00:00 0 [other]",
+            ]
+        )
+        ranges = linux_memory.parse_maps_bss_ranges(maps, main_base, 0x6800000)
+        self.assertEqual(
+            ranges,
+            [
+                (main_base + 0x2000000, 0x500000),
+                (main_base + 0x3500000, 0x600000),
+            ],
+        )
+
+    def test_read_process_bytes_self(self) -> None:
+        payload = b"PurahPadLinuxMem"
+        buf = ctypes.create_string_buffer(payload)
+        data, err = linux_memory.read_process_bytes_linux(os.getpid(), ctypes.addressof(buf), len(payload))
+        self.assertEqual(err, 0)
+        self.assertEqual(data, payload)
+        self.assertTrue(linux_memory.can_read_process_memory_linux(os.getpid(), ctypes.addressof(buf)))
+
+    def test_can_read_process_memory_handles_eperm(self) -> None:
+        with mock.patch.object(linux_memory, "read_process_bytes_linux", return_value=(None, errno.EPERM)):
+            self.assertFalse(linux_memory.can_read_process_memory_linux(12345, 0x7000000000))
+        with mock.patch.object(linux_memory, "read_process_bytes_linux", return_value=(None, errno.EFAULT)):
+            self.assertTrue(linux_memory.can_read_process_memory_linux(12345, 0x7000000000))
+
+    def test_direct_reader_falls_back_when_eperm(self) -> None:
+        with (
+            mock.patch.dict(os.environ, {"TOTK_CONTROL": "0", "TOTK_LINUX_MEMORY": "1"}, clear=True),
+            mock.patch.object(linux_memory, "find_totk_pid_linux", return_value=12345),
+            mock.patch.object(linux_memory, "can_read_process_memory_linux", return_value=False),
+        ):
+            reader = linux_memory.LiveMemoryReader()
+            self.assertIsNone(reader.read_live_pose())
+            self.assertIsNone(reader.pid)
+            self.assertEqual(reader.live_layout, "linux-disabled")
 
 
 if __name__ == "__main__":
