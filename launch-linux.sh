@@ -28,6 +28,30 @@ if [[ ! -x "$GAME_DIR/totk" ]]; then
   exit 1
 fi
 
+BACKEND="${PURAH_PAD_BACKEND:-auto}"
+RUST_BIN=""
+for cand in \
+  "$APP_DIR/purah-pad" \
+  "${CARGO_TARGET_DIR:-$APP_DIR/target}/release/purah-pad" \
+  "$APP_DIR/target/release/purah-pad"; do
+  if [[ -x "$cand" ]]; then
+    RUST_BIN="$cand"
+    break
+  fi
+done
+
+if [[ "$BACKEND" == "rust" ]]; then
+  if [[ -z "$RUST_BIN" ]]; then
+    echo "[Purah Pad] Rust binary not found. Build it with: cargo build --release" >&2
+    exit 1
+  fi
+  echo "[Purah Pad] Using Rust backend: $RUST_BIN"
+  exec "$RUST_BIN" --launch --lan --game-dir "$GAME_DIR" "$@"
+elif [[ "$BACKEND" == "auto" && -n "$RUST_BIN" ]]; then
+  echo "[Purah Pad] Using Rust backend: $RUST_BIN (set PURAH_PAD_BACKEND=python to use Python)"
+  exec "$RUST_BIN" --launch --lan --game-dir "$GAME_DIR" "$@"
+fi
+
 PYTHON="$APP_DIR/.venv/bin/python"
 if [[ ! -x "$PYTHON" ]]; then
   echo "[Purah Pad] First-time setup: creating .venv and installing dependencies..."

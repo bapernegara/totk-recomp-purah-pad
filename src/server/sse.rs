@@ -29,7 +29,8 @@ impl SseHub {
     }
 
     pub fn publish(&self, json_str: String) {
-        let _ = self.tx.send(Arc::new(json_str));
+        // send_replace updates the stored snapshot even when zero SSE clients are connected.
+        self.tx.send_replace(Arc::new(json_str));
     }
 
     pub fn subscribe(&self) -> Sse<WatchSseStream> {

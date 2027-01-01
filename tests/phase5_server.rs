@@ -75,6 +75,7 @@ async fn server_routes_markers_settings_sse_csrf_and_gzip() {
         pinned_pid: None,
     };
     let state = AppState::new(cfg);
+    let state_sse = state.clone();
     let app = build_router(state).into_make_service_with_connect_info::<SocketAddr>();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -170,7 +171,10 @@ async fn server_routes_markers_settings_sse_csrf_and_gzip() {
     assert_eq!(sj["ui_prefs"]["minimapHotkey"], "F10");
     assert!(sj["ui_prefs"].get("overlayHotkey").is_none());
 
-    // 6. SSE /api/stream emits initial `data: {...}` frame
+    // 6. SSE /api/stream emits latest published frame even if published before subscribing
+    state_sse
+        .sse
+        .publish(r#"{"mode":"live","status":"ready"}"#.into());
     let sse_resp = http_raw(
         port,
         &format!(
@@ -179,7 +183,10 @@ async fn server_routes_markers_settings_sse_csrf_and_gzip() {
     );
     assert!(sse_resp.starts_with("HTTP/1.1 200"));
     assert!(sse_resp.contains("data:"));
-    assert!(sse_resp.contains("\"mode\":\"offline\""));
+    assert!(
+        sse_resp.contains("\"mode\":\"live\""),
+        "SSE emitted stale frame: {sse_resp}"
+    );
 
     // 7. Static web & traversal blocked
     let web_ok = http_raw(
