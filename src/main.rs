@@ -151,14 +151,42 @@ async fn main() {
     }
     info!("Game directory: {}", game_dir.display());
 
-    // Ctrl+C stops server gracefully WITHOUT killing the launched game process.
+    // Ctrl+C / SIGTERM stops server gracefully WITHOUT killing the launched game process.
+    let sse_hub = state.sse.clone();
     let sig_tx = shutdown_tx.clone();
+    let sig_sse = sse_hub.clone();
     tokio::spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
+        let got_signal = {
+            #[cfg(unix)]
+            {
+                use tokio::signal::unix::{SignalKind, signal};
+                let mut term = signal(SignalKind::terminate()).ok();
+                tokio::select! {
+                    res = tokio::signal::ctrl_c() => res.is_ok(),
+                    _ = async {
+                        if let Some(ref mut s) = term {
+                            s.recv().await
+                        } else {
+                            std::future::pending::<Option<()>>().await
+                        }
+                    } => true,
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                tokio::signal::ctrl_c().await.is_ok()
+            }
+        };
+        if got_signal {
             if let Some(pid) = pinned_pid {
                 warn!("Server interrupted; leaving game running (PID {pid}).");
             }
+            sig_sse.close();
             let _ = sig_tx.send(true);
+            if tokio::signal::ctrl_c().await.is_ok() {
+                warn!("Force exiting.");
+                std::process::exit(130);
+            }
         }
     });
 
@@ -167,6 +195,7 @@ async fn main() {
     if let Err(err) = axum::serve(listener, app)
         .with_graceful_shutdown(async move {
             let _ = srv_rx.wait_for(|&v| v).await;
+            sse_hub.close();
         })
         .await
     {
