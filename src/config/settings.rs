@@ -86,7 +86,7 @@ pub fn save_settings_atomic(path: &Path, settings: &Settings) -> io::Result<()> 
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    let tmp = crate::assets::unique_temp_path(path, "json");
     let json = serde_json::to_string_pretty(settings)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     fs::write(&tmp, json)?;

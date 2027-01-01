@@ -3,7 +3,10 @@
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+static MARKER_SEQ: AtomicU64 = AtomicU64::new(1);
 
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, Extension, Path as AxumPath, State};
@@ -169,7 +172,13 @@ async fn post_marker(State(state): State<Arc<AppState>>, body: Bytes) -> Respons
     if guard.len() >= MAX_MARKERS {
         return json_error(StatusCode::BAD_REQUEST, "Maximum marker limit reached");
     }
-    let id = format!("m_{}_{}", now, guard.len() + 1);
+    let mut id = format!("m_{}_{}", now, MARKER_SEQ.fetch_add(1, Ordering::Relaxed));
+    while guard
+        .iter()
+        .any(|m| m.get("id").and_then(Value::as_str) == Some(&id))
+    {
+        id = format!("m_{}_{}", now, MARKER_SEQ.fetch_add(1, Ordering::Relaxed));
+    }
     let marker = json!({
         "id": id,
         "title": title,
@@ -288,11 +297,16 @@ async fn post_game_pin(
         Ok(m) => m,
         Err(r) => return r,
     };
-    let color = map.get("color").and_then(Value::as_str).unwrap_or("");
+    let color = map
+        .get("color")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     let layer = map
         .get("layer")
         .and_then(Value::as_str)
-        .unwrap_or("surface");
+        .unwrap_or("surface")
+        .to_string();
     let x = match parse_finite_coord(map.get("x"), None) {
         Ok(v) => v,
         Err(e) => return json_error(StatusCode::BAD_REQUEST, e),
@@ -301,12 +315,19 @@ async fn post_game_pin(
         Ok(v) => v,
         Err(e) => return json_error(StatusCode::BAD_REQUEST, e),
     };
-    match state.memory.set_game_pin(color, x, z, layer, None) {
-        Ok(val) => {
-            state.push_live_refresh();
-            no_store_json(StatusCode::OK, val)
+    let st = state.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        let out = st.memory.set_game_pin(&color, x, z, &layer, None);
+        if out.is_ok() {
+            st.push_live_refresh();
         }
-        Err(e) => map_mem_err(e),
+        out
+    })
+    .await;
+    match res {
+        Ok(Ok(val)) => no_store_json(StatusCode::OK, val),
+        Ok(Err(e)) => map_mem_err(e),
+        Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, "Worker task failed"),
     }
 }
 
@@ -324,12 +345,19 @@ async fn delete_game_pin(
             "Memory writes from LAN are disabled (start with --lan-allow-writes)",
         );
     }
-    match state.memory.remove_game_pin(slot) {
-        Ok(val) => {
-            state.push_live_refresh();
-            no_store_json(StatusCode::OK, val)
+    let st = state.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        let out = st.memory.remove_game_pin(slot);
+        if out.is_ok() {
+            st.push_live_refresh();
         }
-        Err(e) => map_mem_err(e),
+        out
+    })
+    .await;
+    match res {
+        Ok(Ok(val)) => no_store_json(StatusCode::OK, val),
+        Ok(Err(e)) => map_mem_err(e),
+        Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, "Worker task failed"),
     }
 }
 
@@ -351,11 +379,16 @@ async fn post_game_stamp(
         Ok(m) => m,
         Err(r) => return r,
     };
-    let stamp_type = map.get("type").and_then(Value::as_str).unwrap_or("");
+    let stamp_type = map
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     let layer = map
         .get("layer")
         .and_then(Value::as_str)
-        .unwrap_or("surface");
+        .unwrap_or("surface")
+        .to_string();
     let x = match parse_finite_coord(map.get("x"), None) {
         Ok(v) => v,
         Err(e) => return json_error(StatusCode::BAD_REQUEST, e),
@@ -364,12 +397,19 @@ async fn post_game_stamp(
         Ok(v) => v,
         Err(e) => return json_error(StatusCode::BAD_REQUEST, e),
     };
-    match state.memory.add_game_stamp(stamp_type, x, z, layer) {
-        Ok(val) => {
-            state.push_live_refresh();
-            no_store_json(StatusCode::OK, val)
+    let st = state.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        let out = st.memory.add_game_stamp(&stamp_type, x, z, &layer);
+        if out.is_ok() {
+            st.push_live_refresh();
         }
-        Err(e) => map_mem_err(e),
+        out
+    })
+    .await;
+    match res {
+        Ok(Ok(val)) => no_store_json(StatusCode::OK, val),
+        Ok(Err(e)) => map_mem_err(e),
+        Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, "Worker task failed"),
     }
 }
 
@@ -387,16 +427,35 @@ async fn delete_game_stamp(
             "Memory writes from LAN are disabled (start with --lan-allow-writes)",
         );
     }
-    match state.memory.remove_game_stamp(slot) {
-        Ok(val) => {
-            state.push_live_refresh();
-            no_store_json(StatusCode::OK, val)
+    let st = state.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        let out = st.memory.remove_game_stamp(slot);
+        if out.is_ok() {
+            st.push_live_refresh();
         }
-        Err(e) => map_mem_err(e),
+        out
+    })
+    .await;
+    match res {
+        Ok(Ok(val)) => no_store_json(StatusCode::OK, val),
+        Ok(Err(e)) => map_mem_err(e),
+        Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, "Worker task failed"),
     }
 }
 
-async fn post_rebuild(State(state): State<Arc<AppState>>) -> Response {
+async fn post_rebuild(
+    State(state): State<Arc<AppState>>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+) -> Response {
+    if !is_write_allowed(
+        peer.map(|Extension(ConnectInfo(a))| a),
+        state.cfg.lan_allow_writes,
+    ) {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "Rebuild from LAN is disabled (start with --lan-allow-writes)",
+        );
+    }
     state.trigger_rebuild(true);
     no_store_json(StatusCode::ACCEPTED, json!({"status": "rebuilding"}))
 }
@@ -419,6 +478,32 @@ async fn post_host_action(body: Bytes) -> Response {
     )
 }
 
+fn accepts_gzip(headers: &HeaderMap) -> bool {
+    let Some(raw) = headers
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return false;
+    };
+    for part in raw.split(',') {
+        let mut segs = part.split(';');
+        let enc = segs.next().unwrap_or("").trim();
+        if !enc.eq_ignore_ascii_case("gzip") {
+            continue;
+        }
+        let mut q = 1.0_f32;
+        for param in segs {
+            if let Some((k, v)) = param.split_once('=')
+                && k.trim().eq_ignore_ascii_case("q")
+            {
+                q = v.trim().parse::<f32>().unwrap_or(0.0);
+            }
+        }
+        return q > 0.0;
+    }
+    false
+}
+
 async fn get_static_json(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -437,17 +522,13 @@ async fn get_static_json(
             json!({"error": "Cache still preparing"}),
         );
     };
-    let wants_gzip = headers
-        .get(header::ACCEPT_ENCODING)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|s| s.contains("gzip"));
-    let mut resp = if wants_gzip {
-        let mut r = ((*entry.gzip).clone()).into_response();
+    let mut resp = if accepts_gzip(&headers) {
+        let mut r = entry.gzip.into_response();
         r.headers_mut()
             .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
         r
     } else {
-        ((*entry.raw).clone()).into_response()
+        entry.raw.into_response()
     };
     resp.headers_mut().insert(
         header::CONTENT_TYPE,

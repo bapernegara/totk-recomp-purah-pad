@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::Router;
+use axum::body::Bytes;
 use axum::extract::DefaultBodyLimit;
 use axum::middleware;
 use flate2::Compression;
@@ -48,8 +49,8 @@ pub struct ServerConfig {
 /// Pre-loaded static JSON cache entry with pre-compressed gzip payload.
 #[derive(Clone)]
 pub struct StaticJsonEntry {
-    pub raw: Arc<Vec<u8>>,
-    pub gzip: Arc<Vec<u8>>,
+    pub raw: Bytes,
+    pub gzip: Bytes,
 }
 
 #[derive(Default)]
@@ -149,7 +150,7 @@ pub fn save_markers_atomic(path: &Path, markers: &[Value]) -> std::io::Result<()
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    let tmp = crate::assets::unique_temp_path(path, "json");
     let body = serde_json::to_string_pretty(markers)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     fs::write(&tmp, body)?;
@@ -372,8 +373,8 @@ impl AppState {
                 sc.entries.insert(
                     name.to_string(),
                     StaticJsonEntry {
-                        raw: Arc::new(raw),
-                        gzip: Arc::new(gz),
+                        raw: Bytes::from(raw),
+                        gzip: Bytes::from(gz),
                     },
                 );
             }
@@ -533,198 +534,33 @@ impl AppState {
 
     /// Background polling loop driving the `live`/`title`/`save`/`offline` state machine.
     pub async fn run_poll_loop(self: Arc<Self>, mut shutdown_rx: watch::Receiver<bool>) {
-        let mut last_heavy = Instant::now() - Duration::from_secs(10);
-        let mut last_lang_check = Instant::now();
-        let mut last_emit = Instant::now() - Duration::from_secs(10);
-        let mut last_state_key = String::new();
-        let mut was_ready_live = false;
+        let mut ps = PollTickState {
+            last_heavy: Instant::now() - Duration::from_secs(10),
+            last_lang_check: Instant::now(),
+            last_emit: Instant::now() - Duration::from_secs(10),
+            last_state_key: String::new(),
+            was_ready_live: false,
+        };
 
         loop {
             if *shutdown_rx.borrow() {
                 break;
             }
-            let tick_start = Instant::now();
-            let do_heavy = tick_start.duration_since(last_heavy) >= Duration::from_secs(1);
-            if do_heavy {
-                last_heavy = tick_start;
+            let st = self.clone();
+            let res = tokio::task::spawn_blocking(move || {
+                let (target_dt, needs_rebuild) = st.poll_tick(&mut ps);
+                (ps, target_dt, needs_rebuild)
+            })
+            .await;
+            let (next_ps, sleep_for, needs_rebuild) = match res {
+                Ok(v) => v,
+                Err(_) => break,
+            };
+            ps = next_ps;
+            if needs_rebuild {
+                self.trigger_rebuild(true);
             }
 
-            let save_changed = if do_heavy {
-                self.refresh_save_if_needed(false)
-            } else {
-                false
-            };
-
-            let live_pose = self.memory.read_live_pose();
-            let is_live_ready = live_pose
-                .as_ref()
-                .and_then(|v| v.get("status"))
-                .and_then(Value::as_str)
-                == Some("ready");
-
-            let (new_live, state_key, emit_interval) = if let Some(mut lp) = live_pose {
-                if is_live_ready {
-                    // Merge missing HUD/map from save snapshot when using pose-only control socket.
-                    if lp.get("map").is_none_or(Value::is_null)
-                        && let Some(ref sc) = self.save.read().unwrap().snapshot_cache
-                    {
-                        if let (Some(lp_p), Some(sc_p)) = (
-                            lp.get_mut("player").and_then(Value::as_object_mut),
-                            sc.get("player").and_then(Value::as_object),
-                        ) {
-                            for (k, v) in sc_p {
-                                lp_p.entry(k.clone()).or_insert_with(|| v.clone());
-                            }
-                        }
-                        if let Some(m) = sc.get("map") {
-                            lp["map"] = m.clone();
-                        }
-                    }
-                    lp["trailTail"] = Value::Array(self.memory.trail_tail(25));
-
-                    if do_heavy || save_changed || !was_ready_live {
-                        let (md, qd, cd) = {
-                            let st = self.statics.read().unwrap();
-                            (
-                                st.map_data.clone(),
-                                st.quests_data.clone(),
-                                st.catalog_data.clone(),
-                            )
-                        };
-                        let (guids, album, save_fallback) = {
-                            let sv = self.save.read().unwrap();
-                            let g = sv.reader.as_ref().map(|r| r.guids.clone());
-                            let a = sv
-                                .snapshot_cache
-                                .as_ref()
-                                .and_then(|s| s.get("album").cloned());
-                            (g, a, sv.snapshot_cache.clone())
-                        };
-                        if let Some(snap) = self.memory.read_full_snapshot(
-                            md.as_ref(),
-                            qd.as_ref(),
-                            cd.as_ref(),
-                            guids.as_ref(),
-                            album.as_ref(),
-                        ) && snap.get("status").and_then(Value::as_str) == Some("ready")
-                        {
-                            *self.latest_snapshot.write().unwrap() = snap;
-                        } else if let Some(mut fb) = save_fallback {
-                            if let Some(p) = lp.get("player") {
-                                fb["player"] = p.clone();
-                            }
-                            fb["mode"] = Value::String("live".into());
-                            *self.latest_snapshot.write().unwrap() = fb;
-                        }
-                    }
-                    was_ready_live = true;
-                    let sk = format!(
-                        "live|{}|{}|{}|{}|{}|{}|{}|{}",
-                        lp["player"]["pos"],
-                        lp["player"]["heading"],
-                        lp["player"]["layer"],
-                        lp["player"]["life"],
-                        lp["player"]["rupees"],
-                        lp["player"]["poes"],
-                        lp["map"]["pins"].as_array().map_or(0, Vec::len),
-                        lp["map"]["stamps"].as_array().map_or(0, Vec::len),
-                    );
-                    (lp, sk, Duration::from_millis(500))
-                } else {
-                    was_ready_live = false;
-                    let gstat = lp
-                        .get("status")
-                        .and_then(Value::as_str)
-                        .unwrap_or("title")
-                        .to_string();
-                    let pid = lp.get("pid").cloned().unwrap_or(Value::Null);
-                    let sv = self.save.read().unwrap();
-                    let title_live = if let Some(ref r) = sv.reader {
-                        let mut p = r.build_live_pose();
-                        p["mode"] = Value::String("title".into());
-                        p["gameStatus"] = Value::String(gstat.clone());
-                        p["pid"] = pid.clone();
-                        p
-                    } else {
-                        json!({
-                            "mode": "title",
-                            "status": gstat,
-                            "pid": pid,
-                            "player": null,
-                            "map": {"pins": [], "stamps": []},
-                        })
-                    };
-                    if let Some(mut sc) = sv.snapshot_cache.clone() {
-                        sc["mode"] = Value::String("title".into());
-                        sc["gameStatus"] = Value::String(gstat.clone());
-                        sc["pid"] = pid;
-                        *self.latest_snapshot.write().unwrap() = sc;
-                    }
-                    let sk = format!("title|{gstat}|{save_changed}");
-                    (title_live, sk, Duration::from_secs(1))
-                }
-            } else {
-                was_ready_live = false;
-                let sv = self.save.read().unwrap();
-                if let Some(ref r) = sv.reader {
-                    let sl = r.build_live_pose();
-                    if let Some(ref sc) = sv.snapshot_cache {
-                        *self.latest_snapshot.write().unwrap() = sc.clone();
-                    }
-                    let sk = format!("save|{:?}", sv.mtime);
-                    (sl, sk, Duration::from_secs(1))
-                } else {
-                    let off = offline_payload();
-                    *self.latest_snapshot.write().unwrap() = off.clone();
-                    (off, "offline".into(), Duration::from_secs(1))
-                }
-            };
-
-            let should_emit = state_key != last_state_key
-                || tick_start.duration_since(last_emit) >= emit_interval;
-            if should_emit {
-                let serialized = serde_json::to_string(&new_live).unwrap_or_default();
-                *self.latest_live.write().unwrap() = new_live;
-                self.sse.publish(serialized);
-                last_state_key = state_key;
-                last_emit = tick_start;
-            } else {
-                *self.latest_live.write().unwrap() = new_live;
-            }
-
-            // Periodic auto-language check every 10s when lang_setting == "auto".
-            if tick_start.duration_since(last_lang_check) >= Duration::from_secs(10) {
-                last_lang_check = tick_start;
-                let (is_auto, cur_lang) = {
-                    let ls = self.lang.read().unwrap();
-                    (ls.lang_setting == "auto", ls.lang.clone())
-                };
-                if is_auto && !*self.building.lock().unwrap() {
-                    let (detected, src) = detect_game_language(&self.cfg.game_dir);
-                    if detected != cur_lang {
-                        {
-                            let mut ls = self.lang.write().unwrap();
-                            ls.lang = detected;
-                            ls.lang_source = src.into();
-                        }
-                        self.trigger_rebuild(true);
-                    }
-                }
-            }
-
-            let target_dt = if is_live_ready {
-                match self.lang.read().unwrap().live_fps {
-                    30 => Duration::from_millis(33),
-                    0 => Duration::from_millis(4),
-                    _ => Duration::from_millis(16),
-                }
-            } else {
-                Duration::from_millis(200)
-            };
-            let elapsed = tick_start.elapsed();
-            let sleep_for = target_dt
-                .saturating_sub(elapsed)
-                .max(Duration::from_millis(1));
             tokio::select! {
                 _ = tokio::time::sleep(sleep_for) => {}
                 _ = shutdown_rx.changed() => {
@@ -735,6 +571,200 @@ impl AppState {
             }
         }
     }
+
+    fn poll_tick(&self, ps: &mut PollTickState) -> (Duration, bool) {
+        let tick_start = Instant::now();
+        let do_heavy = tick_start.duration_since(ps.last_heavy) >= Duration::from_secs(1);
+        if do_heavy {
+            ps.last_heavy = tick_start;
+        }
+
+        let save_changed = if do_heavy {
+            self.refresh_save_if_needed(false)
+        } else {
+            false
+        };
+
+        let live_pose = self.memory.read_live_pose();
+        let is_live_ready = live_pose
+            .as_ref()
+            .and_then(|v| v.get("status"))
+            .and_then(Value::as_str)
+            == Some("ready");
+
+        let (new_live, state_key, emit_interval) = if let Some(mut lp) = live_pose {
+            if is_live_ready {
+                // Merge missing HUD/map from save snapshot when using pose-only control socket.
+                if lp.get("map").is_none_or(Value::is_null)
+                    && let Some(ref sc) = self.save.read().unwrap().snapshot_cache
+                {
+                    if let (Some(lp_p), Some(sc_p)) = (
+                        lp.get_mut("player").and_then(Value::as_object_mut),
+                        sc.get("player").and_then(Value::as_object),
+                    ) {
+                        for (k, v) in sc_p {
+                            lp_p.entry(k.clone()).or_insert_with(|| v.clone());
+                        }
+                    }
+                    if let Some(m) = sc.get("map") {
+                        lp["map"] = m.clone();
+                    }
+                }
+                lp["trailTail"] = Value::Array(self.memory.trail_tail(25));
+
+                if do_heavy || save_changed || !ps.was_ready_live {
+                    let (md, qd, cd) = {
+                        let st = self.statics.read().unwrap();
+                        (
+                            st.map_data.clone(),
+                            st.quests_data.clone(),
+                            st.catalog_data.clone(),
+                        )
+                    };
+                    let (guids, album, save_fallback) = {
+                        let sv = self.save.read().unwrap();
+                        let g = sv.reader.as_ref().map(|r| r.guids.clone());
+                        let a = sv
+                            .snapshot_cache
+                            .as_ref()
+                            .and_then(|s| s.get("album").cloned());
+                        (g, a, sv.snapshot_cache.clone())
+                    };
+                    if let Some(snap) = self.memory.read_full_snapshot(
+                        md.as_ref(),
+                        qd.as_ref(),
+                        cd.as_ref(),
+                        guids.as_ref(),
+                        album.as_ref(),
+                    ) && snap.get("status").and_then(Value::as_str) == Some("ready")
+                    {
+                        *self.latest_snapshot.write().unwrap() = snap;
+                    } else if let Some(mut fb) = save_fallback {
+                        if let Some(p) = lp.get("player") {
+                            fb["player"] = p.clone();
+                        }
+                        fb["mode"] = Value::String("live".into());
+                        *self.latest_snapshot.write().unwrap() = fb;
+                    }
+                }
+                ps.was_ready_live = true;
+                let sk = format!(
+                    "live|{}|{}|{}|{}|{}|{}|{}|{}",
+                    lp["player"]["pos"],
+                    lp["player"]["heading"],
+                    lp["player"]["layer"],
+                    lp["player"]["life"],
+                    lp["player"]["rupees"],
+                    lp["player"]["poes"],
+                    lp["map"]["pins"].as_array().map_or(0, Vec::len),
+                    lp["map"]["stamps"].as_array().map_or(0, Vec::len),
+                );
+                (lp, sk, Duration::from_millis(500))
+            } else {
+                ps.was_ready_live = false;
+                let gstat = lp
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("title")
+                    .to_string();
+                let pid = lp.get("pid").cloned().unwrap_or(Value::Null);
+                let sv = self.save.read().unwrap();
+                let title_live = if let Some(ref r) = sv.reader {
+                    let mut p = r.build_live_pose();
+                    p["mode"] = Value::String("title".into());
+                    p["gameStatus"] = Value::String(gstat.clone());
+                    p["pid"] = pid.clone();
+                    p
+                } else {
+                    json!({
+                        "mode": "title",
+                        "status": gstat,
+                        "pid": pid,
+                        "player": null,
+                        "map": {"pins": [], "stamps": []},
+                    })
+                };
+                if let Some(mut sc) = sv.snapshot_cache.clone() {
+                    sc["mode"] = Value::String("title".into());
+                    sc["gameStatus"] = Value::String(gstat.clone());
+                    sc["pid"] = pid;
+                    *self.latest_snapshot.write().unwrap() = sc;
+                }
+                let sk = format!("title|{gstat}|{save_changed}");
+                (title_live, sk, Duration::from_secs(1))
+            }
+        } else {
+            ps.was_ready_live = false;
+            let sv = self.save.read().unwrap();
+            if let Some(ref r) = sv.reader {
+                let sl = r.build_live_pose();
+                if let Some(ref sc) = sv.snapshot_cache {
+                    *self.latest_snapshot.write().unwrap() = sc.clone();
+                }
+                let sk = format!("save|{:?}", sv.mtime);
+                (sl, sk, Duration::from_secs(1))
+            } else {
+                let off = offline_payload();
+                *self.latest_snapshot.write().unwrap() = off.clone();
+                (off, "offline".into(), Duration::from_secs(1))
+            }
+        };
+
+        let should_emit = state_key != ps.last_state_key
+            || tick_start.duration_since(ps.last_emit) >= emit_interval;
+        if should_emit {
+            let serialized = serde_json::to_string(&new_live).unwrap_or_default();
+            *self.latest_live.write().unwrap() = new_live;
+            self.sse.publish(serialized);
+            ps.last_state_key = state_key;
+            ps.last_emit = tick_start;
+        } else {
+            *self.latest_live.write().unwrap() = new_live;
+        }
+
+        // Periodic auto-language check every 10s when lang_setting == "auto".
+        let mut needs_rebuild = false;
+        if tick_start.duration_since(ps.last_lang_check) >= Duration::from_secs(10) {
+            ps.last_lang_check = tick_start;
+            let (is_auto, cur_lang) = {
+                let ls = self.lang.read().unwrap();
+                (ls.lang_setting == "auto", ls.lang.clone())
+            };
+            if is_auto && !*self.building.lock().unwrap() {
+                let (detected, src) = detect_game_language(&self.cfg.game_dir);
+                if detected != cur_lang {
+                    {
+                        let mut ls = self.lang.write().unwrap();
+                        ls.lang = detected;
+                        ls.lang_source = src.into();
+                    }
+                    needs_rebuild = true;
+                }
+            }
+        }
+
+        let target_dt = if is_live_ready {
+            match self.lang.read().unwrap().live_fps {
+                30 => Duration::from_millis(33),
+                0 => Duration::from_millis(4),
+                _ => Duration::from_millis(16),
+            }
+        } else {
+            Duration::from_millis(200)
+        };
+        let sleep_for = target_dt
+            .saturating_sub(tick_start.elapsed())
+            .max(Duration::from_millis(1));
+        (sleep_for, needs_rebuild)
+    }
+}
+
+struct PollTickState {
+    last_heavy: Instant,
+    last_lang_check: Instant,
+    last_emit: Instant,
+    last_state_key: String,
+    was_ready_live: bool,
 }
 
 /// Construct the Axum router with all 19 API routes, SSE stream, media, and static web assets.

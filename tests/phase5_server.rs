@@ -72,7 +72,7 @@ async fn server_routes_markers_settings_sse_csrf_and_gzip() {
         lan_allow_writes: false,
         use_mod_overlays: false,
         force_rebuild: false,
-        pinned_pid: None,
+        pinned_pid: Some(0),
     };
     let state = AppState::new(cfg);
     let state_sse = state.clone();
@@ -98,7 +98,7 @@ async fn server_routes_markers_settings_sse_csrf_and_gzip() {
     assert_eq!(status["game_version"], "1.4.3");
     assert_eq!(status["build"]["state"], "ready");
 
-    // 2. /api/static/map_data gzip
+    // 2. /api/static/map_data gzip + q=0 respected
     let gz_resp = http_raw(
         port,
         &format!(
@@ -110,6 +110,25 @@ async fn server_routes_markers_settings_sse_csrf_and_gzip() {
         gz_resp
             .to_ascii_lowercase()
             .contains("content-encoding: gzip")
+    );
+
+    let no_gz_resp = http_raw(
+        port,
+        &format!(
+            "GET /api/static/map_data HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAccept-Encoding: gzip;q=0, identity\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    let (ng_hdr, ng_body) = split_response(&no_gz_resp);
+    assert!(ng_hdr.starts_with("HTTP/1.1 200"));
+    assert!(
+        !ng_hdr
+            .to_ascii_lowercase()
+            .contains("content-encoding: gzip"),
+        "gzip;q=0 must not return gzip: {ng_hdr}"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(ng_body).unwrap(),
+        json!({"shrines": []})
     );
 
     // 3. Cross-origin CSRF POST rejected with 403
@@ -154,6 +173,78 @@ async fn server_routes_markers_settings_sse_csrf_and_gzip() {
         ),
     );
     assert!(del_r.starts_with("HTTP/1.1 200"));
+
+    // 4b. Marker IDs stay unique across create -> create -> delete first -> create
+    let mut ids = Vec::new();
+    for i in 0..2 {
+        let body = format!(r#"{{"title":"M{i}","x":{i},"z":0}}"#);
+        let r = http_raw(
+            port,
+            &format!(
+                "POST /api/markers HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ),
+        );
+        let (_, b) = split_response(&r);
+        ids.push(
+            serde_json::from_str::<Value>(b).unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        );
+    }
+    let _ = http_raw(
+        port,
+        &format!(
+            "DELETE /api/markers/{} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n",
+            ids[0]
+        ),
+    );
+    let body3 = r#"{"title":"M2","x":2,"z":0}"#;
+    let r3 = http_raw(
+        port,
+        &format!(
+            "POST /api/markers HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body3}",
+            body3.len()
+        ),
+    );
+    let (_, b3) = split_response(&r3);
+    let id3 = serde_json::from_str::<Value>(b3).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(id3, ids[1], "marker ID collided after delete + insert");
+
+    // 4c. Core API JSON contract checks
+    for (ep, required_keys) in [
+        (
+            "/api/status",
+            &[
+                "build",
+                "connection_mode",
+                "game_status",
+                "lang",
+                "supported_languages",
+            ][..],
+        ),
+        ("/api/live", &["mode", "status", "player", "map"][..]),
+        ("/api/snapshot", &["mode", "status", "player", "map"][..]),
+        ("/api/markers", &["markers"][..]),
+    ] {
+        let r = http_raw(
+            port,
+            &format!("GET {ep} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"),
+        );
+        let (h, b) = split_response(&r);
+        assert!(h.starts_with("HTTP/1.1 200"), "{ep} returned {h}");
+        let v: Value = serde_json::from_str(b).unwrap();
+        for key in required_keys {
+            assert!(
+                v.get(*key).is_some(),
+                "{ep} missing contract key '{key}': {v}"
+            );
+        }
+    }
 
     // 5. Settings POST/GET roundtrip + backslash hotkey rejected
     let s_body =
@@ -242,7 +333,7 @@ async fn lan_write_guard_enforces_read_only_for_non_loopback() {
             lan_allow_writes,
             use_mod_overlays: false,
             force_rebuild: false,
-            pinned_pid: None,
+            pinned_pid: Some(0),
         };
         let app = build_router(AppState::new(cfg)).layer(middleware::from_fn(move |req, next| {
             inject_peer(req, next, peer)
@@ -298,4 +389,80 @@ async fn lan_write_guard_enforces_read_only_for_non_loopback() {
     run_case(lan_peer, false, true).await;
     run_case(lan_peer, true, false).await;
     run_case(loopback, false, false).await;
+
+    // POST /api/rebuild must also be blocked from non-loopback LAN peers unless allowed.
+    let root = unique_temp_dir("purah_lan_rebuild");
+    fs::write(root.join("web/index.html"), "<html>Purah</html>").unwrap();
+    let cfg = ServerConfig {
+        root_dir: root.clone(),
+        game_dir: root.clone(),
+        port: 0,
+        lan: true,
+        lan_allow_writes: false,
+        use_mod_overlays: false,
+        force_rebuild: false,
+        pinned_pid: Some(0),
+    };
+    let app = build_router(AppState::new(cfg)).layer(middleware::from_fn(move |req, next| {
+        inject_peer(req, next, lan_peer)
+    }));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let resp = http_raw(
+        port,
+        &format!(
+            "POST /api/rebuild HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert!(
+        resp.starts_with("HTTP/1.1 403"),
+        "expected 403 for LAN /api/rebuild, got {resp}"
+    );
+    server.abort();
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn concurrent_atomic_saves_do_not_collide() {
+    use purah_pad::config::{Settings, save_settings_atomic};
+    use purah_pad::server::save_markers_atomic;
+
+    let root = unique_temp_dir("purah_atomic_race");
+    let markers_path = root.join("data/user_markers.json");
+    let settings_path = root.join("data/settings.json");
+
+    let mut handles = Vec::new();
+    for t in 0..8 {
+        let mp = markers_path.clone();
+        let sp = settings_path.clone();
+        handles.push(std::thread::spawn(move || {
+            for i in 0..25 {
+                let markers = vec![json!({"id": format!("t{t}_{i}"), "x": i, "z": t})];
+                save_markers_atomic(&mp, &markers).unwrap();
+                let s = Settings {
+                    lang: if i % 2 == 0 {
+                        "USen".into()
+                    } else {
+                        "auto".into()
+                    },
+                    ..Default::default()
+                };
+                save_settings_atomic(&sp, &s).unwrap();
+            }
+        }));
+    }
+    for h in handles {
+        h.join().unwrap();
+    }
+
+    let m_raw = fs::read_to_string(&markers_path).unwrap();
+    let m_val: Value = serde_json::from_str(&m_raw).unwrap();
+    assert!(m_val.is_array());
+    let s_raw = fs::read_to_string(&settings_path).unwrap();
+    let s_val: Value = serde_json::from_str(&s_raw).unwrap();
+    assert!(s_val.is_object());
+    let _ = fs::remove_dir_all(&root);
 }

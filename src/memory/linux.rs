@@ -33,7 +33,7 @@ pub fn find_totk_pid_linux() -> Option<u32> {
 
 /// Return true if `pid` exists (`kill(pid, 0)` succeeds or returns `EPERM`).
 pub fn is_pid_alive_linux(pid: u32) -> bool {
-    if pid == 0 {
+    if pid == 0 || pid > i32::MAX as u32 {
         return false;
     }
     // SAFETY: `kill(pid, 0)` only checks process existence without delivering any signal.
@@ -47,7 +47,11 @@ pub fn is_pid_alive_linux(pid: u32) -> bool {
 
 /// Read `size` bytes from `addr` in `pid` using `process_vm_readv`.
 pub fn read_process_bytes_linux(pid: u32, addr: u64, size: usize) -> Result<Vec<u8>, i32> {
-    if pid == 0 || !(MIN_USER_ADDR..=MAX_USER_ADDR).contains(&addr) || size == 0 {
+    if pid == 0
+        || pid > i32::MAX as u32
+        || !(MIN_USER_ADDR..=MAX_USER_ADDR).contains(&addr)
+        || size == 0
+    {
         return Err(libc::EINVAL);
     }
     let mut buf = vec![0u8; size];
@@ -72,7 +76,11 @@ pub fn read_process_bytes_linux(pid: u32, addr: u64, size: usize) -> Result<Vec<
 
 /// Write `data` to `addr` in `pid` using `process_vm_writev`.
 pub fn write_process_bytes_linux(pid: u32, addr: u64, data: &[u8]) -> Result<(), i32> {
-    if pid == 0 || !(MIN_USER_ADDR..=MAX_USER_ADDR).contains(&addr) || data.is_empty() {
+    if pid == 0
+        || pid > i32::MAX as u32
+        || !(MIN_USER_ADDR..=MAX_USER_ADDR).contains(&addr)
+        || data.is_empty()
+    {
         return Err(libc::EINVAL);
     }
     let local = libc::iovec {
