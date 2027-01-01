@@ -1,11 +1,14 @@
 //! Rust backend for Purah Pad (Second Screen companion mod for `totk-pc-recomp`).
 //!
-//! Modules will be added phase-by-phase per `docs/rust-rewrite/README.md`:
+//! Modules added phase-by-phase per `docs/rust-rewrite/README.md`:
 //! - Phase 1: `config`, `formats`
 //! - Phase 2: `save`
 //! - Phase 3: `assets`
 //! - Phase 4: `memory`
 //! - Phase 5: `server`
+
+pub mod config;
+pub mod formats;
 
 /// Cache schema version matching Python `config.CACHE_VERSION`.
 pub const CACHE_VERSION: u32 = 5;
