@@ -225,6 +225,8 @@ async fn server_routes_markers_settings_sse_csrf_and_gzip() {
                 "game_status",
                 "lang",
                 "supported_languages",
+                "telemetry",
+                "version_warning",
             ][..],
         ),
         ("/api/live", &["mode", "status", "player", "map"][..]),

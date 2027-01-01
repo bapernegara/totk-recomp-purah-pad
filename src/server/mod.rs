@@ -332,6 +332,14 @@ impl AppState {
             .map(|&(code, label)| json!({"code": code, "label": label}))
             .collect();
 
+        let live_layout = self.memory.live_layout();
+        let telemetry = self.memory.cached_control_telemetry();
+        let version_warning = crate::memory::check_version_warning(
+            telemetry.as_ref().and_then(|t| t.game.as_deref()),
+            game_version.as_str(),
+            &live_layout,
+        );
+
         json!({
             "build": build,
             "connection_mode": conn_mode,
@@ -339,7 +347,9 @@ impl AppState {
             "pid": pid,
             "game_dir": self.cfg.game_dir.to_string_lossy(),
             "game_version": game_version,
-            "live_layout": self.memory.live_layout(),
+            "live_layout": live_layout,
+            "telemetry": telemetry,
+            "version_warning": version_warning,
             "lang": ls.lang,
             "lang_setting": ls.lang_setting,
             "lang_source": ls.lang_source,
@@ -585,6 +595,12 @@ impl AppState {
             false
         };
 
+        let telemetry = if do_heavy {
+            self.memory.read_control_telemetry()
+        } else {
+            self.memory.cached_control_telemetry()
+        };
+
         let live_pose = self.memory.read_live_pose();
         let is_live_ready = live_pose
             .as_ref()
@@ -592,7 +608,7 @@ impl AppState {
             .and_then(Value::as_str)
             == Some("ready");
 
-        let (new_live, state_key, emit_interval) = if let Some(mut lp) = live_pose {
+        let (mut new_live, state_key, emit_interval) = if let Some(mut lp) = live_pose {
             if is_live_ready {
                 // Merge missing HUD/map from save snapshot when using pose-only control socket.
                 if lp.get("map").is_none_or(Value::is_null)
@@ -708,6 +724,30 @@ impl AppState {
                 *self.latest_snapshot.write().unwrap() = off.clone();
                 (off, "offline".into(), Duration::from_secs(1))
             }
+        };
+
+        let romfs_game = self
+            .statics
+            .read()
+            .unwrap()
+            .meta_json
+            .as_ref()
+            .and_then(|m| m.get("game_version"))
+            .and_then(Value::as_str)
+            .map(ToString::to_string);
+        let live_layout = self.memory.live_layout();
+        let version_warning = crate::memory::check_version_warning(
+            telemetry.as_ref().and_then(|t| t.game.as_deref()),
+            romfs_game.as_deref(),
+            &live_layout,
+        );
+        new_live["telemetry"] = match telemetry {
+            Some(ref t) => serde_json::to_value(t).unwrap_or(Value::Null),
+            None => Value::Null,
+        };
+        new_live["version_warning"] = match version_warning {
+            Some(ref w) => Value::String(w.clone()),
+            None => Value::Null,
         };
 
         let should_emit = state_key != ps.last_state_key

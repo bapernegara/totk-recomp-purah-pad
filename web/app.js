@@ -1205,14 +1205,124 @@
     renderBody();
   }
 
+  let miniToastTimer = null;
+  function showMiniToast(msg) {
+    let el = document.getElementById("mini-toast");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "mini-toast";
+      el.className = "mini-toast";
+      document.body.appendChild(el);
+    }
+    el.textContent = msg;
+    el.classList.remove("hidden");
+    if (miniToastTimer) clearTimeout(miniToastTimer);
+    miniToastTimer = setTimeout(() => el.classList.add("hidden"), 2600);
+  }
+
+  function formatDuration(sec) {
+    if (typeof sec !== "number" || !Number.isFinite(sec) || sec < 0) return null;
+    const total = Math.floor(sec);
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    const pad = (n) => String(n).padStart(2, "0");
+    return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+  }
+
+  function formatPlaceString(p) {
+    if (!p) return null;
+    if (typeof p.place === "string" && p.place.trim()) return p.place.trim();
+    if (!Array.isArray(p.pos) || p.pos.length < 3) return null;
+    const [x, y, z] = p.pos;
+    if (![x, y, z].every((n) => typeof n === "number" && Number.isFinite(n))) return null;
+    let yaw = null;
+    if (typeof p.yaw === "number" && Number.isFinite(p.yaw)) {
+      yaw = p.yaw;
+    } else if (typeof p.heading === "number" && Number.isFinite(p.heading)) {
+      yaw = 180 - p.heading;
+      while (yaw > 180) yaw -= 360;
+      while (yaw <= -180) yaw += 360;
+    }
+    const base = `totk:1 x=${x.toFixed(2)} y=${y.toFixed(2)} z=${z.toFixed(2)}`;
+    return yaw === null ? base : `${base} yaw=${yaw.toFixed(1)}`;
+  }
+
+  function parsePlaceCoords(raw) {
+    const s = (raw || "").trim();
+    if (!s) return null;
+    const mx = s.match(/(?:^|\s)x\s*=\s*(-?\d+(?:\.\d+)?)/i);
+    const my = s.match(/(?:^|\s)y\s*=\s*(-?\d+(?:\.\d+)?)/i);
+    const mz = s.match(/(?:^|\s)z\s*=\s*(-?\d+(?:\.\d+)?)/i);
+    let x = null;
+    let y = null;
+    let z = null;
+    if (mx && mz) {
+      x = Number(mx[1]);
+      z = Number(mz[1]);
+      y = my ? Number(my[1]) : null;
+    } else {
+      const mTuple = s.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:\s*,\s*(-?\d+(?:\.\d+)?))?$/);
+      if (!mTuple) return null;
+      if (mTuple[3] !== undefined) {
+        // x, y, z tuple
+        x = Number(mTuple[1]);
+        y = Number(mTuple[2]);
+        z = Number(mTuple[3]);
+      } else {
+        // x, z tuple
+        x = Number(mTuple[1]);
+        z = Number(mTuple[2]);
+      }
+    }
+    if (!Number.isFinite(x) || !Number.isFinite(z) || (y !== null && !Number.isFinite(y))) {
+      return null;
+    }
+    const layer = y === null ? state.layer || "surface" : y < -220 ? "depths" : y > 680 ? "sky" : "surface";
+    return { x, y, z, layer };
+  }
+
+  async function copyTextToClipboard(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (_) {}
+    }
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return ok;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function setupMapSearch() {
     const input = $("map-search");
     const box = $("map-search-results");
     const LAYER_NAMES = ["surface", "sky", "depths"];
 
+    const jumpToPlace = (target) => {
+      box.classList.add("hidden");
+      mapCtrl.autoLayer = false;
+      const autoEl = $("chk-autolayer");
+      if (autoEl) autoEl.checked = false;
+      mapCtrl.focusPoint(target.x, target.z, target.layer, 0.55);
+      showMiniToast(`Jumped to X:${Math.round(target.x)} Z:${Math.round(target.z)}${target.y !== null ? ` Y:${Math.round(target.y)}` : ""} (${target.layer})`);
+    };
+
     const runSearch = () => {
-      const q = input.value.trim().toLowerCase();
-      if (q.length < 2 || !state.mapData) {
+      const raw = input.value.trim();
+      const placeTarget = parsePlaceCoords(raw);
+      const q = raw.toLowerCase();
+      if (!placeTarget && (q.length < 2 || !state.mapData)) {
         box.classList.add("hidden");
         return;
       }
@@ -1226,28 +1336,30 @@
       const foundMap = (state.snapshot && state.snapshot.progress && state.snapshot.progress.found) || {};
       const hits = [];
 
-      for (const meta of mapCtrl.getCategoryMeta()) {
-        const list = state.mapData[meta.key] || [];
-        const dArr = doneMap[meta.key] || [];
-        const fArr = foundMap[meta.key] || [];
-        for (let i = 0; i < list.length; i++) {
-          const o = list[i];
-          const isDone = Boolean(dArr[i]);
-          const isFound = Boolean(fArr[i]);
-          const lyr = o.layer || "surface";
-          if (state.hideCompleted && isDone && !meta.noHideCompleted) continue;
-          if (state.mapMode === "spoiler_free" && !isDone && !isFound) continue;
-          if (state.mapMode === "assist" && !isDone && !isFound && (!o.position || !mapCtrl.isInAssistRadius(o.position.x, o.position.z, lyr))) continue;
-          const hay = ((o.display_name || "") + " " + (o.sub_label || "")).toLowerCase();
-          if (hay.includes(q)) {
-            hits.push({ kind: "world", meta, i, o, done: isDone, found: isFound });
-            if (hits.length >= 25) break;
+      if (state.mapData && q.length >= 2) {
+        for (const meta of mapCtrl.getCategoryMeta()) {
+          const list = state.mapData[meta.key] || [];
+          const dArr = doneMap[meta.key] || [];
+          const fArr = foundMap[meta.key] || [];
+          for (let i = 0; i < list.length; i++) {
+            const o = list[i];
+            const isDone = Boolean(dArr[i]);
+            const isFound = Boolean(fArr[i]);
+            const lyr = o.layer || "surface";
+            if (state.hideCompleted && isDone && !meta.noHideCompleted) continue;
+            if (state.mapMode === "spoiler_free" && !isDone && !isFound) continue;
+            if (state.mapMode === "assist" && !isDone && !isFound && (!o.position || !mapCtrl.isInAssistRadius(o.position.x, o.position.z, lyr))) continue;
+            const hay = ((o.display_name || "") + " " + (o.sub_label || "")).toLowerCase();
+            if (hay.includes(q)) {
+              hits.push({ kind: "world", meta, i, o, done: isDone, found: isFound });
+              if (hits.length >= 25) break;
+            }
           }
+          if (hits.length >= 25) break;
         }
-        if (hits.length >= 25) break;
       }
 
-      if (state.entitiesData && hits.length < 35) {
+      if (state.entitiesData && q.length >= 2 && hits.length < 35) {
         const names = state.entitiesData.names || [];
         const { nums: unlockedTowers } = mapCtrl._getUnlockedTowerNums();
         const unlockedLightroots = doneMap.lightroots || [];
@@ -1267,10 +1379,20 @@
         }
       }
 
-      if (!hits.length) {
+      if (!placeTarget && !hits.length) {
         box.innerHTML = `<div class="search-row"><span class="muted">${esc(tr("search.noResults"))}</span></div>`;
       } else {
         box.innerHTML = "";
+        if (placeTarget) {
+          const row = document.createElement("div");
+          row.className = "search-row jump-row";
+          const coordText = placeTarget.y !== null
+            ? `X:${Math.round(placeTarget.x)} Z:${Math.round(placeTarget.z)} Y:${Math.round(placeTarget.y)}`
+            : `X:${Math.round(placeTarget.x)} Z:${Math.round(placeTarget.z)}`;
+          row.innerHTML = `<span>Jump to ${esc(coordText)}</span><small>${esc(placeTarget.layer)}</small>`;
+          row.onclick = () => jumpToPlace(placeTarget);
+          box.appendChild(row);
+        }
         for (const h of hits) {
           const row = document.createElement("div");
           row.className = "search-row";
@@ -1296,6 +1418,15 @@
     };
 
     input.addEventListener("input", runSearch);
+    input.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        const placeTarget = parsePlaceCoords(input.value);
+        if (placeTarget) {
+          ev.preventDefault();
+          jumpToPlace(placeTarget);
+        }
+      }
+    });
   }
 
   // ---------------- HUD & Status ----------------
@@ -1338,13 +1469,53 @@
       pill.className = "conn-pill offline";
     }
 
+    const warnPill = $("version-warn-pill");
+    const warnMsg = (data && data.version_warning) || (state.status && state.status.version_warning) || null;
+    if (warnPill) {
+      if (warnMsg) {
+        warnPill.classList.remove("hidden");
+        warnPill.title = warnMsg;
+        warnPill.dataset.msg = warnMsg;
+      } else {
+        warnPill.classList.add("hidden");
+        delete warnPill.dataset.msg;
+      }
+    }
+
+    const telEl = $("hud-telemetry");
+    const tel = (data && data.telemetry) || (state.status && state.status.telemetry) || null;
+    if (telEl) {
+      const parts = [];
+      if (tel && typeof tel.fps === "number" && Number.isFinite(tel.fps)) {
+        parts.push(`${tel.fps.toFixed(1)} FPS`);
+      }
+      const wTime = tel ? formatDuration(tel.world_s) : null;
+      if (wTime) parts.push(wTime);
+      if (parts.length) {
+        telEl.textContent = parts.join(" · ");
+        const tip = [];
+        if (tel.game) tip.push(`Game ${tel.game}`);
+        if (tel.recomp) tip.push(`Recomp ${tel.recomp}`);
+        if (typeof tel.frame === "number") tip.push(`Frame ${tel.frame}`);
+        const uTime = formatDuration(tel.uptime_s);
+        if (uTime) tip.push(`Uptime ${uTime}`);
+        if (wTime) tip.push(`World ${wTime}`);
+        telEl.title = tip.join(" · ") || "Recomp telemetry";
+        telEl.classList.remove("hidden");
+      } else {
+        telEl.classList.add("hidden");
+      }
+    }
+
     const p = data && data.player;
     renderHearts(p);
+    const coordsEl = $("hud-coords");
     if (!p) {
       $("hud-stamina").textContent = "⚡ —";
       $("hud-battery").textContent = "🔋 —";
       $("hud-rupees").textContent = "◆ —";
-      $("hud-coords").textContent = "X: — Z: —";
+      coordsEl.textContent = "X: — Z: —";
+      delete coordsEl.dataset.place;
       return;
     }
 
@@ -1371,7 +1542,16 @@
     }
 
     if (p.pos) {
-      $("hud-coords").textContent = `X:${Math.round(p.pos[0])} Z:${Math.round(p.pos[2])} Y:${Math.round(p.pos[1])}`;
+      const placeStr = formatPlaceString(p);
+      if (placeStr) {
+        coordsEl.dataset.place = placeStr;
+        coordsEl.title = `${placeStr} (click to copy)`;
+      } else {
+        delete coordsEl.dataset.place;
+      }
+      if (!coordsEl.classList.contains("copied")) {
+        coordsEl.textContent = `X:${Math.round(p.pos[0])} Z:${Math.round(p.pos[2])} Y:${Math.round(p.pos[1])}`;
+      }
     }
   }
 
@@ -2655,6 +2835,49 @@
     };
   }
   $("btn-recenter").onclick = () => mapCtrl.recenterOnLink();
+  const hudCoordsEl = $("hud-coords");
+  if (hudCoordsEl) {
+    const copyPlace = async () => {
+      const place = hudCoordsEl.dataset.place;
+      if (!place) return;
+      const ok = await copyTextToClipboard(place);
+      if (ok) {
+        hudCoordsEl.classList.add("copied");
+        hudCoordsEl.textContent = "Copied!";
+        showMiniToast(`Copied: ${place}`);
+        setTimeout(() => {
+          hudCoordsEl.classList.remove("copied");
+          const p = (state.live && state.live.player) || (state.snapshot && state.snapshot.player);
+          if (p && p.pos) {
+            hudCoordsEl.textContent = `X:${Math.round(p.pos[0])} Z:${Math.round(p.pos[2])} Y:${Math.round(p.pos[1])}`;
+          }
+        }, 1200);
+      } else {
+        showMiniToast("Copy failed");
+      }
+    };
+    hudCoordsEl.addEventListener("click", copyPlace);
+    hudCoordsEl.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        copyPlace();
+      }
+    });
+  }
+  const warnPillEl = $("version-warn-pill");
+  if (warnPillEl) {
+    const showWarn = () => {
+      const msg = warnPillEl.dataset.msg;
+      if (msg) showMiniToast(msg);
+    };
+    warnPillEl.addEventListener("click", showWarn);
+    warnPillEl.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        showWarn();
+      }
+    });
+  }
   $("btn-zoom-in").onclick = () => mapCtrl.zoomCenter(1.3);
   $("btn-zoom-out").onclick = () => mapCtrl.zoomCenter(1 / 1.3);
   $("btn-new-marker").onclick = () => openMarkerEditor({ x: mapCtrl.camX, z: mapCtrl.camZ, layer: mapCtrl.layer });

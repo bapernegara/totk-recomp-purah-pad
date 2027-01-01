@@ -5,6 +5,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::time::Duration;
 
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::save::{normalize_layer_name, round_2};
@@ -20,8 +21,27 @@ pub struct SocketPose {
     pub x: f64,
     pub y: f64,
     pub z: f64,
+    pub yaw: Option<f64>,
     pub heading: Option<f64>,
+    pub place: Option<String>,
     pub layer: &'static str,
+}
+
+/// Parsed runtime telemetry returned by the control socket `state` command.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct SocketState {
+    pub game: Option<String>,
+    pub recomp: Option<String>,
+    pub frame: Option<u64>,
+    pub fps: Option<f64>,
+    pub uptime_s: Option<f64>,
+    pub world_s: Option<f64>,
+    pub in_world: Option<bool>,
+}
+
+fn round_1(val: f64) -> f64 {
+    let r = (val * 10.0).round_ties_even() / 10.0;
+    if r == 0.0 { 0.0 } else { r }
 }
 
 /// Extract a finite JSON number while rejecting booleans and strings.
@@ -78,18 +98,60 @@ pub fn parse_pose_response(res: &Value) -> Option<SocketPose> {
         .or_else(|| payload.get("map").and_then(Value::as_str));
     let layer = normalize_layer_name(raw_layer, Some(y));
 
+    let yaw = as_finite_f64(payload.get("yaw")).map(round_1);
     let heading = as_finite_f64(payload.get("heading")).map(|h| {
         let m = h.rem_euclid(360.0);
-        let r = (m * 10.0).round_ties_even() / 10.0;
+        let r = round_1(m);
         if r >= 360.0 { 0.0 } else { r }
     });
+    let place = payload
+        .get("place")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
 
     Some(SocketPose {
         x: round_2(x),
         y: round_2(y),
         z: round_2(z),
+        yaw,
         heading,
+        place,
         layer,
+    })
+}
+
+/// Parse a `state` JSON response into `SocketState`.
+pub fn parse_state_response(res: &Value) -> Option<SocketState> {
+    if res.get("ok").and_then(Value::as_bool) == Some(false) {
+        return None;
+    }
+    let payload = res.get("data").filter(|v| v.is_object()).unwrap_or(res);
+    let game = payload
+        .get("game")
+        .and_then(Value::as_str)
+        .map(ToString::to_string);
+    let recomp = payload
+        .get("recomp")
+        .and_then(Value::as_str)
+        .map(ToString::to_string);
+    let frame = payload.get("frame").and_then(Value::as_u64);
+    let fps = as_finite_f64(payload.get("fps")).map(round_1);
+    let uptime_s = as_finite_f64(payload.get("uptime_s")).map(round_1);
+    let world_s = as_finite_f64(payload.get("world_s")).map(round_1);
+    let in_world = payload.get("in_world").and_then(Value::as_bool);
+    if game.is_none() && recomp.is_none() && frame.is_none() && fps.is_none() && in_world.is_none()
+    {
+        return None;
+    }
+    Some(SocketState {
+        game,
+        recomp,
+        frame,
+        fps,
+        uptime_s,
+        world_s,
+        in_world,
     })
 }
 
@@ -175,17 +237,18 @@ impl ControlSocketClient {
         None
     }
 
+    /// Query runtime telemetry (`state` command).
+    pub fn read_state(&mut self) -> Option<SocketState> {
+        let res = self.query("state")?;
+        parse_state_response(&res)
+    }
+
     /// Poll pose (or title state via `state` when `pos` returns `ok: false`).
     pub fn read_live_pose(&mut self) -> Option<(Value, Option<SocketPose>)> {
         let res = self.query("pos")?;
         if res.get("ok").and_then(Value::as_bool) == Some(false) {
-            if let Some(state) = self.query("state")
-                && state.get("ok").and_then(Value::as_bool) == Some(true)
-                && state
-                    .get("data")
-                    .and_then(|d| d.get("in_world"))
-                    .and_then(Value::as_bool)
-                    == Some(false)
+            if let Some(state) = self.read_state()
+                && state.in_world == Some(false)
             {
                 return Some((
                     json!({"mode": "live", "status": "title", "pid": null}),
@@ -202,7 +265,9 @@ impl ControlSocketClient {
             "pid": null,
             "player": {
                 "pos": [pose.x, pose.y, pose.z],
+                "yaw": pose.yaw,
                 "heading": pose.heading,
+                "place": pose.place,
                 "layer": pose.layer,
             },
             "map": null,

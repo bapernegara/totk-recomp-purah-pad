@@ -84,7 +84,7 @@ cargo build --release
 - `launch-linux.sh` locates `./purah-pad` or `${CARGO_TARGET_DIR:-./target}/release/purah-pad` and launches it with `--launch --lan --game-dir`.
 - If you place this folder inside your game directory (e.g. `/path/to/totk/PurahPad/`), you can run `./launch-linux.sh` with no arguments (auto-detects `../totk`).
 - You can also set `TOTK_GAME_DIR=/path/to/totk` or pass extra flags (`--port`, `--lan-allow-writes`, `--rebuild`, `--no-mod-overlays`).
-- Supports `totk.ini` `[mods]` RomFS overlays (disable with `--no-mod-overlays`), `profile/quicksave/`, persistent control socket, and LAN read-only memory protection (opt in with `--lan-allow-writes`). See [docs/rust-rewrite/README.md](docs/rust-rewrite/README.md) for architecture and details.
+- Supports `totk.ini` `[mods]` RomFS overlays (disable with `--no-mod-overlays`), `profile/quicksave/`, persistent control socket telemetry (`fps`, `world_s`, `game`/`recomp` version-mismatch warning, one-click `place` coordinate copy & search jump), and LAN read-only memory protection (opt in with `--lan-allow-writes`). See [docs/rust-rewrite/README.md](docs/rust-rewrite/README.md) for architecture and details.
 - Local verification & packaging: `./scripts/check.sh` (add `--package` to build `dist/purah-pad-linux-x86_64.tar.gz`).
 
 **Current Linux limitations:** When attaching to an already-running `totk` with default `ptrace_scope=1`, Purah Pad falls back automatically to the read-only control socket (live pose + save HUD/inventory; pin/stamp writes require `--launch`). The native `winmm.dll` / WebView2 overlay remains Windows-only.

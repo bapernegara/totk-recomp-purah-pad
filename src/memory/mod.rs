@@ -28,7 +28,7 @@ use crate::save::{
     evaluate_quests_progress, evaluate_world_progress, normalize_layer_name, round_2,
 };
 
-pub use control_socket::ControlSocketClient;
+pub use control_socket::{ControlSocketClient, SocketState};
 
 pub const MIN_USER_ADDR: u64 = 0x10000;
 pub const MAX_USER_ADDR: u64 = 1u64 << 47;
@@ -75,6 +75,38 @@ const TRAIL_MIN_DIST_SQ: f64 = 64.0;
 const TRAIL_MAX_POINTS: usize = 4000;
 const TRAIL_TRIM_TO: usize = 3000;
 const DIRECT_RETRY_INTERVAL: Duration = Duration::from_secs(5);
+const TELEMETRY_OK_INTERVAL: Duration = Duration::from_secs(1);
+const TELEMETRY_ERR_INTERVAL: Duration = Duration::from_secs(5);
+
+/// Check whether the running game version matches active direct-memory offsets and cached RomFS.
+pub fn check_version_warning(
+    socket_game: Option<&str>,
+    romfs_game: Option<&str>,
+    live_layout: &str,
+) -> Option<String> {
+    if live_layout.contains("universal") {
+        let ver = socket_game.or(romfs_game).unwrap_or("unknown");
+        return Some(format!(
+            "Universal fallback offsets active for v{ver} (verified for v1.4.3); pin/stamp editing disabled."
+        ));
+    }
+    if live_layout.contains("v1.4.3")
+        && let Some(sg) = socket_game
+        && sg != "1.4.3"
+    {
+        return Some(format!(
+            "Game version mismatch: live game is v{sg}, active direct-memory offsets are v1.4.3."
+        ));
+    }
+    if let (Some(sg), Some(rg)) = (socket_game, romfs_game)
+        && sg != rg
+    {
+        return Some(format!(
+            "Cache version mismatch: live game is v{sg}, RomFS cache is v{rg} (rebuild recommended)."
+        ));
+    }
+    None
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TableType {
@@ -1800,6 +1832,8 @@ struct LiveInner {
     denied_pid: Option<u32>,
     last_probe: Option<Instant>,
     socket: ControlSocketClient,
+    control_state: Option<SocketState>,
+    last_telemetry_poll: Option<Instant>,
     direct_trail: TrailTracker,
     socket_trail: TrailTracker,
     live_layout: String,
@@ -1844,6 +1878,8 @@ impl LiveMemoryManager {
                 denied_pid: None,
                 last_probe: None,
                 socket,
+                control_state: None,
+                last_telemetry_poll: None,
                 direct_trail: TrailTracker::default(),
                 socket_trail: TrailTracker::default(),
                 live_layout: layout,
@@ -1868,6 +1904,32 @@ impl LiveMemoryManager {
 
     pub fn active_pid(&self) -> Option<u32> {
         self.inner.lock().unwrap().active_pid
+    }
+
+    pub fn cached_control_telemetry(&self) -> Option<SocketState> {
+        self.inner.lock().unwrap().control_state.clone()
+    }
+
+    /// Poll `state` telemetry from the local control socket (throttled: 1s when live, 5s on error).
+    pub fn read_control_telemetry(&self) -> Option<SocketState> {
+        if self.pinned_pid == Some(0) {
+            return None;
+        }
+        let mut g = self.inner.lock().unwrap();
+        let now = Instant::now();
+        let interval = if g.control_state.is_some() {
+            TELEMETRY_OK_INTERVAL
+        } else {
+            TELEMETRY_ERR_INTERVAL
+        };
+        if g.last_telemetry_poll
+            .is_some_and(|t| now.duration_since(t) < interval)
+        {
+            return g.control_state.clone();
+        }
+        g.last_telemetry_poll = Some(now);
+        g.control_state = g.socket.read_state();
+        g.control_state.clone()
     }
 
     pub fn session_trail(&self) -> Vec<Value> {

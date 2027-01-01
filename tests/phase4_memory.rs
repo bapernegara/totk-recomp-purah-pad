@@ -9,10 +9,12 @@ use std::thread;
 
 use purah_pad::formats::mmh3::mmh3;
 use purah_pad::memory::control_socket::{
-    ControlSocketClient, as_finite_f64, parse_pose_response, read_line_bounded,
+    ControlSocketClient, as_finite_f64, parse_pose_response, parse_state_response,
+    read_line_bounded,
 };
 use purah_pad::memory::{
     DEFAULT_MAIN_BASE, GameMemoryReader, MainLayout, ProcessMemory, TableType, TrailTracker,
+    check_version_warning,
 };
 use serde_json::json;
 
@@ -63,6 +65,69 @@ fn parse_pose_response_sky_depths_and_invalid() {
     .unwrap();
     assert_eq!(p2.layer, "depths");
     assert_eq!(p2.heading, None);
+    assert_eq!(p2.yaw, None);
+    assert_eq!(p2.place, None);
+
+    let p3 = parse_pose_response(&json!({
+        "ok": true,
+        "data": {
+            "x": 138.98,
+            "y": 1482.94,
+            "z": 1607.45,
+            "yaw": -12.84,
+            "heading": 192.8,
+            "place": "totk:1 x=138.98 y=1482.94 z=1607.45 yaw=-12.8"
+        }
+    }))
+    .unwrap();
+    assert_eq!(p3.yaw, Some(-12.8));
+    assert_eq!(
+        p3.place.as_deref(),
+        Some("totk:1 x=138.98 y=1482.94 z=1607.45 yaw=-12.8")
+    );
+}
+
+#[test]
+fn parse_state_response_and_version_warning() {
+    assert!(parse_state_response(&json!({"ok": false, "error": "nope"})).is_none());
+    let st = parse_state_response(&json!({
+        "ok": true,
+        "data": {
+            "game": "1.4.3",
+            "recomp": "0.6.0+934ff4c1",
+            "frame": 24687,
+            "fps": 59.84,
+            "uptime_s": 416.32,
+            "world_s": 329.41,
+            "in_world": true
+        }
+    }))
+    .unwrap();
+    assert_eq!(st.game.as_deref(), Some("1.4.3"));
+    assert_eq!(st.recomp.as_deref(), Some("0.6.0+934ff4c1"));
+    assert_eq!(st.frame, Some(24687));
+    assert_eq!(st.fps, Some(59.8));
+    assert_eq!(st.uptime_s, Some(416.3));
+    assert_eq!(st.world_s, Some(329.4));
+    assert_eq!(st.in_world, Some(true));
+
+    assert!(check_version_warning(Some("1.4.3"), Some("1.4.3"), "linux-proc-v1.4.3").is_none());
+    assert!(check_version_warning(Some("1.2.1"), Some("1.2.1"), "linux-control-7777").is_none());
+    assert!(
+        check_version_warning(Some("1.2.1"), Some("1.2.1"), "linux-proc-universal")
+            .unwrap()
+            .contains("Universal fallback")
+    );
+    assert!(
+        check_version_warning(Some("1.4.4"), Some("1.4.4"), "linux-proc-v1.4.3")
+            .unwrap()
+            .contains("mismatch")
+    );
+    assert!(
+        check_version_warning(Some("1.4.4"), Some("1.4.3"), "linux-control-7777")
+            .unwrap()
+            .contains("Cache version mismatch")
+    );
 }
 
 #[test]

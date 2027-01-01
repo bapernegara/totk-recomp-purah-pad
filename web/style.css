@@ -57,11 +57,23 @@ html, body {
 .brand-icon { color: var(--teal); filter: drop-shadow(0 0 6px rgba(55,224,194,0.45)); }
 .brand-text { display: flex; flex-direction: column; line-height: 1.15; }
 .brand-title { font-weight: 700; letter-spacing: 1.4px; font-size: 13px; color: var(--gold); }
+.conn-row { display: flex; align-items: center; gap: 6px; }
 .conn-pill { font-size: 11px; font-weight: 600; letter-spacing: 0.4px; }
 .conn-pill.live { color: var(--teal); }
 .conn-pill.save { color: var(--amber); }
 .conn-pill.title { color: #7db4ff; }
 .conn-pill.offline { color: var(--danger); }
+.version-warn-pill {
+  font-size: 10px;
+  font-weight: 700;
+  color: #1a1204;
+  background: var(--amber);
+  border-radius: 4px;
+  padding: 1px 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.version-warn-pill:hover { filter: brightness(1.1); }
 
 .main-tabs { display: flex; gap: 6px; }
 .tab-btn {
@@ -98,7 +110,28 @@ html, body {
 .hud-chip.rupee { color: #67f09a; }
 .hud-chip.poe { color: #91b8ff; }
 .hud-chip.buff { color: var(--gold); border-color: rgba(229,195,101,0.45); }
+.hud-chip.telemetry { font-family: Consolas, monospace; color: var(--muted); font-size: 11px; }
 .hud-chip.coords { font-family: Consolas, monospace; color: var(--teal); min-width: 145px; text-align: center; }
+.hud-chip.coords.clickable { cursor: pointer; transition: border-color 0.15s, color 0.15s; }
+.hud-chip.coords.clickable:hover { border-color: var(--teal); }
+.hud-chip.coords.copied { border-color: #67f09a; color: #67f09a; }
+.mini-toast {
+  position: fixed;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(14, 22, 29, 0.96);
+  color: var(--text);
+  border: 1px solid var(--teal);
+  border-radius: 8px;
+  padding: 8px 14px;
+  font-size: 12px;
+  z-index: 9999;
+  max-width: 90vw;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+.search-row.jump-row { border-left: 3px solid var(--teal); }
 
 .icon-btn {
   background: var(--bg-panel);

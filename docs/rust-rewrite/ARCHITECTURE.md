@@ -95,8 +95,9 @@ Berdasarkan verifikasi terhadap instalasi `totk-pc-recomp 0.6.0+934ff4c1` (TotK 
    - Sidik jari daftar mod aktif disertakan dalam `cache/meta.json` agar cache otomatis invalidasi saat mod berubah.
 3. **Control Socket Resmi (`[companion apps] control = 7777`):**
    - Localhost TCP `127.0.0.1`, read-only, line-based ASCII (maks 512 byte), menolak header HTTP, connection cap terbatas.
-   - Mendukung 3 command: `help`, `pos`, `state`.
+   - Mendukung 3 command: `help`, `pos` (`x`, `y`, `z`, `yaw`, `heading`, `place`), `state` (`game`, `recomp`, `frame`, `fps`, `uptime_s`, `world_s`, `in_world`).
    - Klien Rust memakai **koneksi TCP persistent yang di-reuse** dengan reconnect otomatis untuk mencegah `TIME_WAIT` dan connection cap.
+   - Telemetri `state` di-poll ringan (throttle 1s saat live, 5s saat error) untuk HUD header, peringatan mismatch versi game/offset (`version_warning`), dan fitur salin/jump koordinat `place` di UI.
 4. **Save & Quicksave:**
    - Selain `profile/save/<uid>/slot_XX/progress.sav`, deteksi juga `profile/quicksave/slot/progress.sav` (bila `[input] quicksave = 1` aktif) dan pilih yang terbaru berdasarkan `mtime`. Folder `album/` tetap dirujuk dari `profile/save/<uid>/album/`.
 5. **Penempatan Companion App & `ZsDic`:**
@@ -111,10 +112,10 @@ Seluruh 19 route berikut harus menjaga kompatibilitas kontrak dengan [`web/app.j
 
 | Method | Path | Keterangan |
 | :--- | :--- | :--- |
-| `GET` | `/api/status` | Status build cache, mode koneksi, versi game, layout live, bahasa, save slot, `lan_url` (di-cache, tidak hit UDP tiap request) |
+| `GET` | `/api/status` | Status build cache, mode koneksi, versi game, layout live, `telemetry`, `version_warning`, bahasa, save slot, `lan_url` (di-cache, tidak hit UDP tiap request) |
 | `GET` | `/api/settings` | `{ lang, lang_setting, lang_source, ui_prefs }` (sanitized) |
 | `POST` | `/api/settings` | Update `lang` (trigger rebuild bila berubah) dan/atau `ui_prefs` atomik |
-| `GET` | `/api/live` | State live/title/save/offline (pose, HUD, pins, stamps, `trailTail`) |
+| `GET` | `/api/live` | State live/title/save/offline (pose incl. `yaw`/`place`, HUD, pins, stamps, `trailTail`, `telemetry`, `version_warning`) |
 | `GET` | `/api/snapshot` | `/api/live` + `pouch`, `slots`, `abilities`, `sages`, `progress`, `quests`, `archives`, `album` |
 | `GET` | `/api/footprint` | `paths` per layer, `deaths`, `count`, `session_trail` |
 | `GET` / `POST` | `/api/markers` | Daftar / tambah custom marker (`user_markers.json`, batas maks marker + validasi finite `x`/`z`) |
