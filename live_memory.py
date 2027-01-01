@@ -908,7 +908,7 @@ class LiveMemoryReader:
 
         raw_layer = self._gd_enum(gdm, "MapData.CurrentLayer", "layer")
         layer = normalize_layer_name(raw_layer, pos[1] if pos else None)
-        if pos is not None:
+        if pos is not None and (pos[0] != 0.0 or pos[1] != 0.0 or pos[2] != 0.0):
             self._append_trail_point(pos[0], pos[2], layer)
 
         buff_id = self._gd_int(gdm, "PlayerStatus.CookBuff", 0) or 0

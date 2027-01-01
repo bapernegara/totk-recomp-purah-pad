@@ -104,12 +104,13 @@ class TestLiveMemoryReader(unittest.TestCase):
         responses = [
             b'{"ok":false,"error":"not in world"}\n',
             b'{"ok":true,"data":{"in_world":false}}\n',
+            b'{"ok":true,"data":{"x":0.0,"y":0.0,"z":0.0}}\n',
             b'{"ok":true,"data":{"x":100.0,"y":1200.0,"z":200.0,"heading":274.24}}\n',
         ]
         server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         server.bind(("127.0.0.1", 0))
         port = server.getsockname()[1]
-        server.listen(4)
+        server.listen(5)
 
         def serve() -> None:
             for payload in responses:
@@ -127,6 +128,8 @@ class TestLiveMemoryReader(unittest.TestCase):
                 reader.read_live_pose(),
                 {"mode": "live", "status": "title", "pid": None},
             )
+            self.assertIsNotNone(reader.read_live_pose())
+            self.assertEqual(reader.get_session_trail(), [])
             self.assertEqual(
                 reader.read_live_pose(),
                 {
@@ -137,6 +140,10 @@ class TestLiveMemoryReader(unittest.TestCase):
                     "map": None,
                     "pauseMenu": False,
                 },
+            )
+            self.assertEqual(
+                reader.get_session_trail(),
+                [{"x": 100.0, "z": 200.0, "layer": "sky"}],
             )
         thread.join(timeout=2.0)
 

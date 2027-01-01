@@ -504,7 +504,8 @@ class ControlSocketReader:
         pose = _parse_pose_response(res)
         if pose is None:
             return None
-        self._append_trail_point(pose.x, pose.z, pose.layer)
+        if pose.x != 0.0 or pose.y != 0.0 or pose.z != 0.0:
+            self._append_trail_point(pose.x, pose.z, pose.layer)
         return {
             "mode": "live",
             "status": "ready",
