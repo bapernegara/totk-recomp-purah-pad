@@ -622,6 +622,14 @@ class PurahPadRuntime:
             live_pose = self._live_reader.read_live_pose()
 
             if live_pose is not None and live_pose.get("status") == "ready":
+                # Fill missing HUD/map fields from the latest save (e.g. Linux control socket only provides pose).
+                if live_pose.get("map") is None and self._save_snapshot_cache is not None:
+                    pl = live_pose.get("player")
+                    save_pl = self._save_snapshot_cache.get("player")
+                    if isinstance(pl, dict) and isinstance(save_pl, dict):
+                        for k, v in save_pl.items():
+                            pl.setdefault(k, v)
+                    live_pose["map"] = self._save_snapshot_cache.get("map") or {"pins": [], "stamps": []}
                 trail = self._live_reader.get_session_trail()
                 live_pose["trailTail"] = trail[-25:] if trail else []
                 pl = live_pose.get("player") or {}
