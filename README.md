@@ -71,10 +71,19 @@ O mod já inclui o **runtime oficial do Python 3.12 embutido de forma 100% stand
 4. *(Optional)* If you closed the Purah Pad window while playing, double-click `PurahPad\Iniciar Purah Pad.bat` to reopen it cleanly without restarting the game.
    - Troubleshooting logs are written to `PurahPad\data\purah_pad.log`.
 
-### Linux Companion Server (Experimental)
-On Linux/POSIX, Purah Pad runs as a local/LAN web server using TotK Recomp's built-in read-only control socket (`control = 7777` in `totk.ini`, or the `TOTK_CONTROL` env var):
+### Linux Companion Server
+On Linux/POSIX, Purah Pad runs as a local/LAN companion server and spawns `totk` automatically when using `--launch` (full live read/write via `process_vm_readv`/`process_vm_writev` under default `ptrace_scope=1`, no root required). It also supports fallback to TotK Recomp's control socket (`control = 7777` in `totk.ini`, or the `TOTK_CONTROL` env var).
 
-1. Enable `control = 7777` in your game's `totk.ini` (or via the in-game **F1 menu → Game → "Connection for map apps"**).
+**Quick Start (one command):**
+```bash
+./launch-linux.sh /path/to/totk
+```
+- On first run, `launch-linux.sh` automatically creates `.venv` and installs `requirements.txt`.
+- If you place this folder inside your game directory (e.g. `/path/to/totk/PurahPad/`), you can run `./launch-linux.sh` with no arguments (auto-detects `../totk`).
+- You can also set `TOTK_GAME_DIR=/path/to/totk` or pass extra `server.py` flags.
+
+**Manual Setup:**
+1. Enable `control = 7777` in your game's `totk.ini` (optional; used for fallback when attaching to an already-running `totk`).
 2. Install Python dependencies (`pillow`, `zstandard`, `texture2ddecoder`):
    ```bash
    python3 -m venv .venv
@@ -84,17 +93,9 @@ On Linux/POSIX, Purah Pad runs as a local/LAN web server using TotK Recomp's bui
    ```bash
    .venv/bin/python asset_builder.py --game-dir /path/to/totk
    ```
-4. Start the server (add `--lan` to access from a phone/tablet on your Wi-Fi):
-   ```bash
-   .venv/bin/python server.py --lan --game-dir /path/to/totk
-   ```
-   To enable **full live memory read/write** (hearts, stamina, rupees, inventory, quests, and live pin/stamp editing between saves via `process_vm_readv`/`process_vm_writev`) without changing `ptrace_scope` or using root, pass `--launch` so Purah Pad spawns `totk` as a child process and closes automatically when you exit the game:
+4. Start the server (add `--lan` for phone/tablet access, `--launch` for direct live memory read/write):
    ```bash
    .venv/bin/python server.py --launch --lan --game-dir /path/to/totk
-   ```
-   Or use the helper script:
-   ```bash
-   ./launch-linux.sh /path/to/totk
    ```
 
 **Current Linux limitations:** When attaching to an already-running `totk` with default `ptrace_scope=1`, Purah Pad falls back automatically to the read-only control socket (live pose + save HUD/inventory; pin/stamp writes require `--launch`). The native `winmm.dll` / WebView2 overlay remains Windows-only.
