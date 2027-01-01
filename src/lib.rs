@@ -9,6 +9,7 @@
 
 pub mod config;
 pub mod formats;
+pub mod save;
 
 /// Cache schema version matching Python `config.CACHE_VERSION`.
 pub const CACHE_VERSION: u32 = 5;
